@@ -158,7 +158,9 @@ CATALOG = [
                     "reflexive, ...) as a function of model size, averaged over the methods of the "
                     "family and over the selective QA datasets."),
         "reading": (PRR_RANGE + " x axis: parameters in billions (log scale). Vertical bars show the "
-                    "spread across the methods of the family, not a confidence interval. Points are not "
+                    "standard deviation across the methods of the family and the datasets (and, at 4B, "
+                    "across Gemma3 and MedGemma, which share the same point), not a confidence "
+                    "interval. Points are not "
                     "connected because the models belong to different families (LFM2, Gemma, Mistral). "
                     "This figure answers whether the level of reliability holds at smaller scale; the "
                     "rank-transfer figure answers whether the ordering holds."),
