@@ -1249,10 +1249,31 @@ def _tabella_da_csv(results_dir, filename, titolo, out_name, nota, indice=None):
     save(fig, results_dir, out_name)
 
 
+def scrivi_catalogo(results_dir):
+    """FIGURES.md con numero, didascalia e lettura di ogni figura prodotta
+    (vedi figure_catalog.py). Un errore qui non deve far fallire le figure,
+    che sono gia' state salvate."""
+    try:
+        from figure_catalog import write_catalog
+        path = write_catalog(results_dir)
+        if path:
+            print(f"Salvato: {path}")
+    except Exception:
+        print("!!! scrittura di FIGURES.md fallita:")
+        traceback.print_exc()
+
+
 def generate_all(results_dir):
     """Disegna tutte le figure e le tabelle-immagine a partire dai CSV di
     results_dir. E' l'UNICO punto in cui si disegna: main.py la richiama a fine
-    run, e la si puo' rilanciare a mano quante volte serve."""
+    run, e la si puo' rilanciare a mano quante volte serve. Alla fine scrive
+    FIGURES.md, il catalogo delle figure prodotte."""
+    esito = _disegna_tutto(results_dir)
+    scrivi_catalogo(results_dir)
+    return esito
+
+
+def _disegna_tutto(results_dir):
     args = argparse.Namespace(results_dir=results_dir)
     # Cartella della replica del paper (paper_replica.py): ha solo le sue figure.
     if os.path.exists(os.path.join(results_dir, "paper_replica_comparison.csv")):

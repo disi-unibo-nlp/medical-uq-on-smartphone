@@ -50,7 +50,13 @@ for Large Language Models with LM-Polygraph", TACL 2025 (arXiv 2406.15627), con
    "BUG CORRETTO il <data>" con il sintomo che le ha fatte trovare.
 5. **Figure:** si disegnano solo in `make_figures.py`, che `main.py` lancia
    alla fine, dopo `paired_comparisons.py`. Filippo vuole una figura per ogni
-   analisi, non solo CSV. Ogni figura ha una nota che spiega come leggerla.
+   analisi, non solo CSV. Ogni figura ha una nota che spiega come leggerla, e una voce
+   in `figure_catalog.py` con numero, didascalia in stile tesi (in inglese), lettura con i
+   range dei valori, funzione e CSV di origine. Lo chiedono i tutor, che devono capire le
+   figure senza leggere il codice. `make_figures.py` scrive `FIGURES.md` nella cartella dei
+   risultati. Dopo ogni run completa: `publish_figures.py` copia le figure in `docs/figures/`,
+   poi commit e push. Se una figura cambia, si aggiorna anche la sua voce nel catalogo
+   (`test_figure_catalog` controlla che nessuna figura resti senza voce).
 6. **Metriche:** sono implementate una sola volta, in `analysis_lib.py`. `main.py`,
    `paired_comparisons.py`, `recompute_stats.py` e `make_figures.py` la usano;
    non duplicare formule.
@@ -186,8 +192,22 @@ Ognuno è coperto da un test (indicato fra parentesi).
   Repliche in parallelo: `results_paper_replica_wb` (white-box) e `results_paper_replica_bb`
   (black-box e verbalized). A fine run copiare i file di una nelle cartella dell'altra e lanciare
   `paper_replica.py --only_compare`, poi applicare il criterio di successo.
+- **Replica del paper: riuscita (5/10), 7 celle su 7.** Mediana di |scarto|: white-box 0.006–0.028,
+  black-box 0.019–0.026. τ white-box tra 0.88 e 0.92, nessun metodo con |scarto| > 0.15. Il τ black-box
+  (0.54–0.81) si riporta ma non entra nel criterio. Out of memory su MMLU blocco 22: in white-box
+  recuperato rifacendo il blocco una domanda alla volta; in black-box 3 domande saltate (2129, 2134,
+  2199), da dichiarare.
+- **Catena al 5/10:** job 1 e 2 finiti senza errori (25.7 h e 40.5 h). Il job 3 (severità) è in corso:
+  per LFM2-350M circa 5.5 min ogni 100 domande sulle MCQ e circa 36 min ogni 100 su MedicationQA.
+- **`docs/figures/` provvisorio:** contiene 5 immagini della run del 28/09, che non corrispondono
+  alle descrizioni (la nota in testa a `FIGURES.md` lo dice), più le 2 figure definitive della
+  replica. Va ripubblicato a fine catena.
 - **Non modificare** `main.py`, `dataset_prep.py`, `batched_sampling.py` o `analysis_lib.py` finché la catena
   non è finita: cambierebbe l'impronta e i job successivi rifiuterebbero la ripresa.
+- **A fine catena:** `git pull` su faretra, che porta `figure_catalog.py`, aggiunto il 4/10 e non
+  ancora sul nodo per non toccare il repo durante la catena. Poi `make_figures.py results`,
+  `publish_figures.py results results_paper_replica_wb results_paper_replica_bb`, commit e push di
+  `docs/figures/`.
 - `sync_results.sh` usa `srun`: per operazioni brevi l'admin lo consente.
 - **Rimandati a fine esperimenti, su richiesta di Filippo:**
   - limiti da dichiarare nella tesi: regola dei ties, 5 livelli di difficoltà nella severità,

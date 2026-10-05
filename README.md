@@ -519,24 +519,32 @@ possono cancellare a run concluso: servono solo alla ripresa.
 
 ### Figure (prodotte da `make_figures.py`)
 
-| Figura | Cosa mostra |
-|---|---|
-| `fig_accuracy.png` | Accuracy per modello e dataset, con il livello del caso sui task a scelta multipla. |
-| `fig_accuracy_vs_prr.png` | Area grezza e PRR del paper contro l'accuracy di base: mostra perché la prima misurava l'accuracy. |
-| `fig_a_white_box.png`, `fig_b_reflexive.png` | Repliche delle Figure 2 e 3 del paper, con intervalli di confidenza. |
-| `fig_prr_vs_scale_by_family.png` | PRR per famiglia di metodi al variare della scala. |
-| `fig_rank_transfer.png` | Kendall tau della classifica dei metodi contro il modello da 7B, per dataset, con intervalli. |
-| `fig_ties_vs_scale.png` | Quanti metodi sono indistinguibili dal migliore, per scala. Richiede `paired_comparisons.py`. |
-| `fig_severity_grid.png` | Griglia 2×2 severità × formato. |
-| `fig_severity_matched.png` | Gli strati di severità confrontati a parità di difficoltà delle domande. |
-| `fig_phase_timings.png` | Dove va il tempo: fasi del calcolo per modello e dataset. |
-| `fig_quant_comparison.png` | 4 bit contro bf16, per metodo, con intervalli di confidenza. |
-| `fig_timing_full_cost.png`, `estimator_timing_chart.png` | Costo pieno contro costo marginale; costo marginale per modello. |
-| `fig_pareto_cost_quality.png` | Frontiera di Pareto costo contro PRR, con intervalli di confidenza. |
-| `fig_verbalized_accuracy_cost.png` | Quanto la richiesta di confidenza peggiora le risposte. |
-| `fig_verbalized_{numeric,linguistic}.png` | PRR dei metodi verbalized per modello, con intervalli di confidenza e parse-failure rate. |
-| `fig_paper_replica_{whitebox,blackbox}.png` | Solo nella cartella della replica: PRR ottenuto contro le Tabelle 7 e 10 del paper, metodo per metodo, con tau di Kendall e scarto medio per dataset. |
-| `fig_tabella_*.png` | Tabelle in forma di immagine: accuracy, PRR affiancato all'accuracy (con l'intervallo del metodo migliore), costi, parse-failure rate, errori fra le risposte più confidenti per strato di severità. |
+**Il catalogo delle figure, con le immagini dell'ultima run, è in
+[`docs/figures/FIGURES.md`](docs/figures/FIGURES.md).** Per ogni figura riporta:
+- numero fisso;
+- titolo;
+- didascalia in stile tesi, in inglese;
+- come leggerla: range dei valori e cosa significano valori alti o bassi;
+- file PNG, funzione di `make_figures.py` che la disegna e CSV da cui legge.
+
+Le descrizioni stanno in `figure_catalog.py`, unica fonte, e descrivono cosa mostra la figura, non i
+risultati di una run. Due automatismi le tengono allineate:
+- `make_figures.py`, a fine run, scrive `FIGURES.md` anche nella cartella dei risultati, con le sole
+  figure prodotte;
+- `tests/test_figure_catalog.py` fallisce se una figura non ha la sua descrizione, o se il catalogo
+  descrive una figura che non esiste più.
+
+**Dopo ogni run completa**, per aggiornare il catalogo nel repository (dalla cartella del repo, sul
+nodo che ha i risultati):
+
+```bash
+python3 publish_figures.py results results_paper_replica_wb results_paper_replica_bb
+git add docs/figures && git commit -m "Figure aggiornate alla run del <data>" && git push origin filo/benchmark-uq
+```
+
+Lo script sostituisce le immagini precedenti, così una figura che la run nuova non produce più non
+resta nel repository. **Se una figura nuova cambia contenuto o lettura**, la sua voce in
+`figure_catalog.py` va aggiornata nello stesso commit.
 
 ---
 
