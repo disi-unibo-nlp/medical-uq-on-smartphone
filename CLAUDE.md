@@ -170,6 +170,10 @@ Ognuno è coperto da un test (indicato fra parentesi).
   La catena è `sbatch` → `run_docker.sh` (immagine `mental-chatbot-image`, repo montato
   in `/workspace`, cache modelli in `/llms`) → `train.sh` → `main.py`, oppure lo script
   passato come primo argomento.
+- **Aggiornare il codice sui nodi:** il repo è privato e sui nodi non c'è una credenziale GitHub,
+  quindi lì `git pull` fallisce. Dal PC, dopo il push: `bash sync_code_to_nodes.sh [nodo]`. Lo
+  script porta il branch via ssh con un git bundle, solo in fast-forward, e si rifiuta se sul nodo
+  ci sono job in corso o in coda (altrimenti cambierebbe l'impronta durante una catena).
 - **Dopo un pull che tocca `build/`:** `bash create_docker_image.sh`.
 - **Prima di un run lungo:** `bash preflight.sh`.
 - **Comandi utili:** `squeue -u patrignani`; i log sono `slurm-<jobid>.out` nella cartella del repo.
@@ -205,7 +209,7 @@ Ognuno è coperto da un test (indicato fra parentesi).
   replica. Va ripubblicato a fine catena.
 - **Non modificare** `main.py`, `dataset_prep.py`, `batched_sampling.py` o `analysis_lib.py` finché la catena
   non è finita: cambierebbe l'impronta e i job successivi rifiuterebbero la ripresa.
-- **A fine catena:** `git pull` su faretra, che porta `figure_catalog.py`, aggiunto il 4/10 e non
+- **A fine catena:** `bash sync_code_to_nodes.sh faretra` dal PC (al posto di `git pull`), che porta `figure_catalog.py`, aggiunto il 4/10 e non
   ancora sul nodo per non toccare il repo durante la catena. Poi `make_figures.py results`,
   `publish_figures.py results results_paper_replica_wb results_paper_replica_bb`, commit e push di
   `docs/figures/`.

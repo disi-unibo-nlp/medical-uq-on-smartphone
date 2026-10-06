@@ -45,8 +45,9 @@ echo "Bundle del branch $BRANCH a $(git rev-parse --short HEAD) creato."
 
 for NODO in "${NODI[@]}"; do
     echo "== $NODO"
-    JOB=$(ssh -o BatchMode=yes "$NODO" "squeue -h -u $UTENTE -w $NODO -o '%i %T' 2>/dev/null; \
-          squeue -h -u $UTENTE -t PENDING -o '%i %T' 2>/dev/null" | sort -u || true)
+    # %N = nodo assegnato (job in corso), %n = nodo richiesto con -w (job in coda)
+    JOB=$(ssh -o BatchMode=yes "$NODO" "squeue -h -u $UTENTE -o '%i %T %N %n'" 2>/dev/null \
+          | grep -w "$NODO" || true)
     if [ -n "$JOB" ] && [ "${FORCE:-0}" != "1" ]; then
         echo "  job in corso o in coda, non aggiorno (FORCE=1 per forzare, solo se la modifica non"
         echo "  tocca i file dell'impronta):"
