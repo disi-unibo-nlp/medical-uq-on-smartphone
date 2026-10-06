@@ -40,11 +40,12 @@ for Large Language Models with LM-Polygraph", TACL 2025 (arXiv 2406.15627), con
    capito, non aggirato.
 2. **Mai credenziali nei file del repo.** Il token Hugging Face sta in `~/.uq_env`
    sui nodi e si carica con `source ~/.uq_env` prima di `sbatch_script.sh`.
-3. **Identità git:** `COLTELLINO <filippo.patrignani2@studio.unibo.it>`. Si
-   pusha su `origin` (github.com/COLTELLINO/mental_chatbot), branch
-   `filo/benchmark-uq`, sempre e subito dopo ogni commit (`git push origin
-   filo/benchmark-uq`), senza chiedere conferma. `unibo` è il repo del gruppo:
-   non si pusha lì senza che Filippo lo chieda.
+3. **Identità git:** `COLTELLINO <filippo.patrignani2@studio.unibo.it>`. **L'unico repo è
+   github.com/disi-unibo-nlp/medical-uq-on-smartphone, branch `filo/benchmark-uq`**: è quello che
+   guardano i tutor. Localmente e sui nodi il remote si chiama `origin`. Si pusha lì sempre e
+   subito dopo ogni commit (`git push origin filo/benchmark-uq`), senza chiedere conferma.
+   github.com/COLTELLINO/mental_chatbot è un repo vecchio da non usare più: fino al 6/10
+   i push di quella settimana erano finiti lì per errore, e i tutor non vedevano niente.
 4. **Commenti e messaggi in italiano.** Lo stile del repo: ogni scelta non ovvia ha
    un commento che spiega il perché; le correzioni sono marcate
    "BUG CORRETTO il <data>" con il sintomo che le ha fatte trovare.
