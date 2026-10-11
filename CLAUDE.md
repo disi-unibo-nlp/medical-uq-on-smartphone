@@ -179,7 +179,7 @@ Ognuno è coperto da un test (indicato fra parentesi).
 - **Comandi utili:** `squeue -u patrignani`; i log sono `slurm-<jobid>.out` nella cartella del repo.
 - **Su moro232** a volte la GPU è parzialmente occupata da altri: il preflight lo segnala.
 
-## Stato al 2 ottobre 2026 e prossimi passi
+## Stato all'11 ottobre 2026 e prossimi passi
 
 - Il job `16145101` (codice vecchio) è stato cancellato il 1/10. I suoi risultati sono in
   `results_run_28_09_codice_vecchio/` su faretra, con una copia in `Workspace/BACKUPS_RISULTATI/` sul PC di Filippo.
@@ -204,9 +204,16 @@ Ognuno è coperto da un test (indicato fra parentesi).
   2199), da dichiarare.
 - **Catena al 5/10:** job 1 e 2 finiti senza errori (25.7 h e 40.5 h). Il job 3 (severità) è in corso:
   per LFM2-350M circa 5.5 min ogni 100 domande sulle MCQ e circa 36 min ogni 100 su MedicationQA.
-- **`docs/figures/` provvisorio:** contiene 5 immagini della run del 28/09, che non corrispondono
-  alle descrizioni (la nota in testa a `FIGURES.md` lo dice), più le 2 figure definitive della
-  replica. Va ripubblicato a fine catena.
+- **Catena finita il 10/10, senza errori** (job 3: 31.8 h, job 4: 28 h, job 5: 33.9 h). Celle complete
+  tranne Mistral-7B-it su MMLU, con 981 domande su 1000: 19 out of memory, quasi tutte della stessa
+  materia (indici 21, 78, 135… cioè uno ogni 57). Il Kendall τ su MMLU usa le 981 domande comuni.
+  Domande perse in tutto: 22 (19 qui e 3 nella replica black-box).
+- **`docs/figures/` definitivo (11/10):** 25 figure dei risultati finali, generate sul PC con le stesse
+  versioni di librerie del container (numpy 2.4.6, pandas 3.0.6, matplotlib 3.11.2). Sono identiche pixel
+  per pixel a quelle prodotte nel container.
+- **Verbalized, LFM2:** chiedere la confidenza fa crollare le risposte (LFM2-350M su MMLU passa da 0.43 a
+  0.07). Non è un bug di estrazione: il modello scrive "Confidence: 0.95" e una spiegazione, quasi mai
+  la lettera. È un risultato da riportare.
 - **Non modificare** `main.py`, `dataset_prep.py`, `batched_sampling.py` o `analysis_lib.py` finché la catena
   non è finita: cambierebbe l'impronta e i job successivi rifiuterebbero la ripresa.
 - **A fine catena:** `bash sync_code_to_nodes.sh faretra` dal PC (al posto di `git pull`), che porta `figure_catalog.py`, aggiunto il 4/10 e non
