@@ -156,6 +156,13 @@ Ognuno è coperto da un test (indicato fra parentesi).
     `MODEL_PARAMS_B` sparivano dalle figure.
 18. **Il commit `f447892` aveva cancellato `QUANT_COMPARE_MODEL_DEFAULT`**, e in quella versione
     `main.py` non partiva. Se si rimuove codice, rilanciare i test.
+19. **`<end_of_turn>` nei testi dei Gemma:** lm-polygraph decodifica senza togliere i token speciali.
+    Il marcatore era nel 54% delle risposte di Gemma3 e nel 16–42% di quelle di MedGemma, e falsava
+    i confronti tra campioni. Ora `TimedUEManager.calculate` lo toglie subito dopo il calcolatore che
+    produce i testi (`test_oom_and_markers` 1).
+20. **Out of memory sui 10 campioni:** prima la domanda veniva saltata (22 domande nella run di
+    ottobre). Ora il campionatore in batch e BB P(True) (`PTrueEmpiricalChunked`) riprovano generando
+    i campioni in gruppi più piccoli (`test_oom_and_markers` 2–3).
 
 ## Cluster
 

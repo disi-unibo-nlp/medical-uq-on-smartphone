@@ -134,34 +134,13 @@ class BatchedSamplingCalculator(StatCalculator):
         super().__init__()
         self.samples_n = samples_n
 
-    def __call__(self, dependencies: Dict[str, np.ndarray], texts: List[str], model,
-                 max_new_tokens: int = 100) -> Dict[str, list]:
-        batch = model.tokenize(texts)
-        batch = {k: v.to(model.device()) for k, v in batch.items()}
-        input_len = batch["input_ids"].shape[1]
-
-        gp = asdict(model.generation_parameters)
-        stop_strings = gp.get("stop_strings")
+    def _generate_and_collect(self, model, batch, base_kwargs, stop_strings, n, input_len, eos,
+                              end_ids, log_probs, tokens, sample_texts, log_likelihoods):
+        """Genera n campioni per ciascun input del batch e li accoda alle liste
+        di quell'input, con le stesse regole di taglio della libreria."""
         recorder = _ChosenTokenLogProb()
-        kwargs = dict(
-            do_sample=True,
-            num_beams=1,
-            num_return_sequences=self.samples_n,
-            max_new_tokens=max_new_tokens,
-            min_new_tokens=2,
-            temperature=gp["temperature"],
-            top_k=gp["top_k"],
-            top_p=gp["top_p"],
-            repetition_penalty=gp["repetition_penalty"],
-            return_dict_in_generate=True,
-            output_scores=False,
-            output_hidden_states=False,
-            output_attentions=False,
-            logits_processor=LogitsProcessorList([_SanitizeLogits(), recorder]),
-        )
-        if not gp.get("allow_newlines", True):
-            kwargs["suppress_tokens"] = [t for t in range(len(model.tokenizer))
-                                         if "\n" in model.tokenizer.decode([t])]
+        kwargs = dict(base_kwargs, num_return_sequences=n,
+                      logits_processor=LogitsProcessorList([_SanitizeLogits(), recorder]))
         stop_recorder = None
         if stop_strings:
             stop_recorder = _RecordStop(
@@ -174,25 +153,12 @@ class BatchedSamplingCalculator(StatCalculator):
         token_logprobs = recorder.finish(out.sequences)
         del out
 
-        eos = model.tokenizer.eos_token_id
-        # Tutti i token che chiudono la generazione: quello del tokenizer piu'
-        # quelli di generation_config (per Gemma 3 anche <end_of_turn>).
-        end_ids = {eos}
-        gen_eos = getattr(getattr(model.model, "generation_config", None), "eos_token_id", None)
-        if gen_eos is not None:
-            end_ids |= {int(t) for t in np.atleast_1d(gen_eos)}
-        end_ids.discard(None)
-        n_inputs = len(texts)
-        log_probs = [[] for _ in range(n_inputs)]
-        tokens = [[] for _ in range(n_inputs)]
-        sample_texts = [[] for _ in range(n_inputs)]
-        log_likelihoods = [[] for _ in range(n_inputs)]
         gen = sequences[:, input_len:]
         for i in range(gen.shape[0]):
-            owner = i // self.samples_n
+            owner = i // n
             n_valid = gen.shape[1]
-            if stop_recorder is not None and stop_recorder.stop_len is not None \
-                    and stop_recorder.stop_len[i] >= 0:
+            if (stop_recorder is not None and stop_recorder.stop_len is not None
+                    and stop_recorder.stop_len[i] >= 0):
                 n_valid = int(stop_recorder.stop_len[i]) - input_len
             # dopo il primo token di fine c'e' solo padding
             for j in range(n_valid):
@@ -214,6 +180,74 @@ class BatchedSamplingCalculator(StatCalculator):
                 tokens[owner].append(toks)
                 sample_texts[owner].append(model.tokenizer.decode(toks))
             # come la libreria: un campione vuoto viene saltato
+
+    def __call__(self, dependencies: Dict[str, np.ndarray], texts: List[str], model,
+                 max_new_tokens: int = 100) -> Dict[str, list]:
+        batch = model.tokenize(texts)
+        batch = {k: v.to(model.device()) for k, v in batch.items()}
+        input_len = batch["input_ids"].shape[1]
+
+        gp = asdict(model.generation_parameters)
+        stop_strings = gp.get("stop_strings")
+        base_kwargs = dict(
+            do_sample=True,
+            num_beams=1,
+            max_new_tokens=max_new_tokens,
+            min_new_tokens=2,
+            temperature=gp["temperature"],
+            top_k=gp["top_k"],
+            top_p=gp["top_p"],
+            repetition_penalty=gp["repetition_penalty"],
+            return_dict_in_generate=True,
+            output_scores=False,
+            output_hidden_states=False,
+            output_attentions=False,
+        )
+        if not gp.get("allow_newlines", True):
+            base_kwargs["suppress_tokens"] = [t for t in range(len(model.tokenizer))
+                                              if "\n" in model.tokenizer.decode([t])]
+
+        eos = model.tokenizer.eos_token_id
+        # Tutti i token che chiudono la generazione: quello del tokenizer piu'
+        # quelli di generation_config (per Gemma 3 anche <end_of_turn>).
+        end_ids = {eos}
+        gen_eos = getattr(getattr(model.model, "generation_config", None), "eos_token_id", None)
+        if gen_eos is not None:
+            end_ids |= {int(t) for t in np.atleast_1d(gen_eos)}
+        end_ids.discard(None)
+        n_inputs = len(texts)
+
+        # BUG CORRETTO il 13/10/2026 -- domande perse per memoria. Con Mistral
+        # bf16 sulle domande piu' lunghe di MMLU le K sequenze generate insieme
+        # non stavano nei 24 GB e la domanda veniva saltata (9 out of memory
+        # nella pipeline principale, 4 nella replica black-box). Ora, a ogni out
+        # of memory, si riprova generando i K campioni in gruppi grandi la meta'
+        # (fino a uno alla volta) e si riassegnano alla domanda giusta. I
+        # campioni sono indipendenti: generarli in gruppi non cambia le
+        # statistiche, solo la sequenza casuale da cui vengono estratti.
+        group = self.samples_n
+        while True:
+            try:
+                log_probs = [[] for _ in range(n_inputs)]
+                tokens = [[] for _ in range(n_inputs)]
+                sample_texts = [[] for _ in range(n_inputs)]
+                log_likelihoods = [[] for _ in range(n_inputs)]
+                done = 0
+                while done < self.samples_n:
+                    n = min(group, self.samples_n - done)
+                    self._generate_and_collect(model, batch, base_kwargs, stop_strings, n,
+                                               input_len, eos, end_ids,
+                                               log_probs, tokens, sample_texts, log_likelihoods)
+                    done += n
+                break
+            except Exception as e:
+                oom = isinstance(e, torch.OutOfMemoryError) or "out of memory" in str(e).lower()
+                if not oom or group == 1:
+                    raise
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
+                group = max(1, group // 2)
+                print(f"  out of memory nel campionamento: riprovo con gruppi da {group} campioni.")
 
         return {
             "sample_log_likelihoods": log_likelihoods,

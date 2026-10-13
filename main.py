@@ -317,7 +317,7 @@ PAPER_METHODS = [
     {"paper_label": "BB Semantic Entropy", "figure": "B",
      "factory": lambda: SemanticEntropy(class_probability_estimation="frequency")},
     {"paper_label": "Label Prob.", "figure": "B", "factory": lambda: LabelProb()},
-    {"paper_label": "BB P(True)", "figure": "B", "factory": lambda: PTrueEmpirical()},
+    {"paper_label": "BB P(True)", "figure": "B", "factory": lambda: PTrueEmpiricalChunked()},
 
     # --- esclusi: density-based, richiedono dati di training separati ---
     {"paper_label": "Mahalanobis Distance - Decoder", "figure": "A", "factory": None,
@@ -506,7 +506,8 @@ QUALITY_PHASE = "metrica_qualita"
 # dichiararlo come statistica: BB P(True) (PTrueEmpirical) genera da se' le
 # proprie risposte. Il suo tempo di stima e' quindi generazione, non
 # aritmetica.
-ESTIMATOR_OWN_PHASE = {"PTrueEmpirical": "generazione_interna_stimatore"}
+ESTIMATOR_OWN_PHASE = {"PTrueEmpirical": "generazione_interna_stimatore",
+                       "PTrueEmpiricalChunked": "generazione_interna_stimatore"}
 
 
 def classify_stat_calculator(name):
@@ -615,6 +616,7 @@ class TimedUEManager(UEManager):
     def __init__(self, *args, stat_timing_dict=None, **kwargs):
         self._stat_timing = stat_timing_dict if stat_timing_dict is not None else {}
         super().__init__(*args, **kwargs)
+        self._end_markers = end_marker_strings(getattr(self, "model", None))
 
     def calculate(self, batch_stats, calculators, inp_texts):
         for stat_calculator in calculators:
@@ -626,7 +628,117 @@ class TimedUEManager(UEManager):
                 torch.cuda.synchronize()
             key = type(stat_calculator).__name__
             self._stat_timing[key] = self._stat_timing.get(key, 0.0) + (time.perf_counter() - start)
+            # Subito dopo il calcolatore che li produce, cosi' ogni calcolatore
+            # e stimatore successivo (NLI, cross-encoder, P(True), metrica di
+            # qualita') vede i testi senza il marcatore di fine turno.
+            for text_key in ("greedy_texts", "sample_texts"):
+                if text_key in batch_stats:
+                    batch_stats[text_key] = strip_end_markers(batch_stats[text_key], self._end_markers)
         return batch_stats
+
+
+# BUG CORRETTO il 13/10/2026 -- marcatore di fine turno nei testi generati.
+# lm-polygraph decodifica le risposte senza togliere i token speciali, e il
+# nostro campionatore fa lo stesso per coerenza. Per Mistral e LFM2 non cambia
+# nulla: il loro token di fine e' anche l'EOS del tokenizer, che la libreria
+# esclude. Gemma 3 e MedGemma chiudono pero' il turno con <end_of_turn>, che e'
+# un token di fine della generation_config ma non l'EOS del tokenizer, e resta
+# nel testo. Nella run del 2-10/10 lo conteneva il 54% delle risposte di Gemma3
+# e il 16-42% di quelle di MedGemma (il 99% nella sezione verbalized), mentre
+# le altre finivano con la stringa di arresto "\n": due risposte uguali
+# risultavano diverse per i metodi lessicali, per l'NLI e per il cross-encoder.
+def end_marker_strings(model):
+    """Testi dei token che chiudono la generazione (EOS del tokenizer e
+    eos_token_id della generation_config), cosi' come compaiono nel testo
+    decodificato. Lista vuota se il modello non e' disponibile."""
+    tokenizer = getattr(model, "tokenizer", None)
+    if tokenizer is None:
+        return []
+    ids = set()
+    if getattr(tokenizer, "eos_token_id", None) is not None:
+        ids.add(int(tokenizer.eos_token_id))
+    hf_model = getattr(model, "model", None)
+    gen_eos = getattr(getattr(hf_model, "generation_config", None), "eos_token_id", None)
+    if gen_eos is not None:
+        ids |= {int(t) for t in np.atleast_1d(gen_eos)}
+    markers = []
+    for token_id in sorted(ids):
+        text = tokenizer.decode([token_id])
+        if text and text.strip():
+            markers.append(text)
+    return markers
+
+
+def strip_end_markers(texts, markers):
+    """Toglie i marcatori di fine da una lista di testi (greedy_texts) o da una
+    lista di liste (sample_texts). Idempotente: si puo' applicare piu' volte."""
+    if not markers:
+        return texts
+
+    def clean(text):
+        if not isinstance(text, str):
+            return text
+        for marker in markers:
+            text = text.replace(marker, "")
+        return text
+
+    return [[clean(t) for t in item] if isinstance(item, (list, tuple)) else clean(item)
+            for item in texts]
+
+
+def _is_oom(exc):
+    return isinstance(exc, torch.OutOfMemoryError) or "out of memory" in str(exc).lower()
+
+
+class PTrueEmpiricalChunked(PTrueEmpirical):
+    """BB P(True) di lm-polygraph, identico (stesso prompt, stessi
+    campioni, stesso nome nei risultati), ma che in caso di out of memory genera
+    i num_samples campioni in gruppi piu' piccoli invece di fallire.
+
+    BUG CORRETTO il 13/10/2026 -- domande perse per memoria. La versione della
+    libreria chiede num_return_sequences=10 in una sola chiamata, su un prompt
+    che contiene la domanda intera con i suoi esempi: con Mistral bf16 sulle
+    domande piu' lunghe di MMLU la cache si moltiplicava per 10 e la domanda
+    veniva saltata (20 dei 29 out of memory della run del 2/10). I campioni sono
+    indipendenti, quindi generarli in gruppi non cambia lo stimatore."""
+
+    def __call__(self, stats):
+        prompts = stats["input_texts"]
+        guesses = stats["greedy_texts"]
+        model = stats["model"]
+        ues = []
+        for prompt, guess in zip(prompts, guesses):
+            text = (f"Question:\n\n{prompt}\n\nProposed Answer: {guess}\n\nIs the proposed answer:"
+                    f"\n\tTrue or\n\tFalse?\nThe proposed answer is: ")
+            out = generate_in_groups(
+                lambda n: model.generate_texts([text], min_new_tokens=1, max_new_tokens=1,
+                                               num_return_sequences=n, do_sample=True),
+                self.num_samples)
+            ues.append(1 - np.mean([1 if "True" in t else 0 for t in out]))
+        return np.array(ues)
+
+
+def generate_in_groups(generate, n_total):
+    """Chiama generate(n) per ottenere n_total campioni: prima tutti insieme,
+    poi, a ogni out of memory, in gruppi grandi la meta' (fino a uno alla
+    volta). Ritorna la lista concatenata dei risultati."""
+    group = n_total
+    while True:
+        try:
+            out = []
+            done = 0
+            while done < n_total:
+                n = min(group, n_total - done)
+                out.extend(generate(n))
+                done += n
+            return out
+        except Exception as e:
+            if not _is_oom(e) or group == 1:
+                raise
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+            group = max(1, group // 2)
+            print(f"  out of memory: riprovo generando i campioni in gruppi da {group}.")
 
 
 # Implementazione dell'attenzione, per modello.

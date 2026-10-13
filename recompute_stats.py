@@ -133,9 +133,13 @@ def recompute_kendall(results_dir, stats, per, max_rejection, n_resamples):
             ca = per[(per["model"] == ANCHOR) & (per["dataset"] == dataset)]
             cb = per[(per["model"] == model) & (per["dataset"] == dataset)]
             tau, lo, hi, n = AL.kendall_tau_with_ci(ca, cb, methods, max_rejection, n_resamples, SEED)
+            # BUG CORRETTO il 13/10/2026: qui il valore veniva dalle celle complete
+            # e l'intervallo dalle sole domande comuni ai due modelli (su MMLU
+            # 981 contro 1000): ora, come in main.py, entrambi dalle domande comuni.
+            if not np.isfinite(tau):
+                tau = AL._kendall(pair[ANCHOR].to_numpy(), pair[model].to_numpy())
             rows.append({"model": model, "dataset": dataset,
-                         "kendall_tau_vs_anchor": AL._kendall(pair[ANCHOR].to_numpy(),
-                                                              pair[model].to_numpy()),
+                         "kendall_tau_vs_anchor": tau,
                          "tau_ci_low": lo, "tau_ci_high": hi,
                          "n_methods_compared": len(pair), "n_instances_paired": n})
     if rows:

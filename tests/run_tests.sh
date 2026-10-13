@@ -15,7 +15,7 @@ export PYTORCH_JIT=0
 PY=${PY:-python3.11}
 mkdir -p hfcache
 [ -d tiny ] || $PY make_tiny.py
-for t in test_batched_sampling test_integration test_costs test_paths test_orchestration test_split test_quant_section test_new_fixes test_figure_catalog; do
+for t in test_batched_sampling test_integration test_costs test_paths test_orchestration test_split test_quant_section test_new_fixes test_figure_catalog test_oom_and_markers test_severity_difficulty test_quant_paired; do
     echo "=== $t"
     $PY $t.py > $t.log 2>&1 || { echo "!!! $t FALLITO, vedi tests/$t.log"; tail -20 $t.log; exit 1; }
     grep -E "^OK|SUPERAT|OK$|OK:" $t.log | tail -12

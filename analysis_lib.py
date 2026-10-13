@@ -542,6 +542,13 @@ def kendall_tau_with_ci(cell_a, cell_b, methods, max_rejection=0.5, n_resamples=
     boots = np.array([t for t in boots if np.isfinite(t)])
     if len(boots) < n_resamples // 2:
         return point, np.nan, np.nan, n
+    # NOTA (13/10/2026): il tau dei ricampionamenti e' distorto verso il basso
+    # (le domande ripetute rendono piu' rumoroso il PRR di ogni metodo, e due
+    # classifiche piu' rumorose sono meno correlate), quindi questo intervallo
+    # percentile puo' restare sotto la stima, fino a escluderla (MedGemma-4B-it
+    # su CoQA: tau 0.823, intervallo [0.550, 0.806]). Il percentile corretto per
+    # la distorsione (Efron) degenera in quel caso ([0.832, 0.835]); la scelta di
+    # un intervallo diverso e' rimandata alla discussione con i tutor.
     return (point, float(np.percentile(boots, 100 * alpha / 2)),
             float(np.percentile(boots, 100 * (1 - alpha / 2))), n)
 
@@ -552,30 +559,51 @@ def kendall_tau_with_ci(cell_a, cell_b, methods, max_rejection=0.5, n_resamples=
 # Le due celle di severita' (es. MedQAbstain-LT e MedQAbstain-Safe) contengono
 # domande DIVERSE: se le domande pericolose sono anche piu' difficili, un calo
 # del PRR fra le due non si puo' attribuire alla severita'. Qui la difficolta'
-# di una domanda e' il numero di ALTRI modelli (tutti tranne quello valutato)
-# che la azzeccano: usare anche il modello valutato renderebbe l'analisi
+# di una domanda e' la qualita' media delle risposte degli ALTRI modelli (tutti
+# tranne quello valutato): usare anche il modello valutato renderebbe l'analisi
 # circolare. Per ogni livello di difficolta' si tengono tante domande quante
 # ne ha il piu' povero dei due strati (sottocampionamento casuale, ripetuto
 # n_rep volte e mediato), cosi' che i due strati abbiano la stessa
 # distribuzione di difficolta'; poi si ricalcola il PRR di ogni metodo.
+#
+# MIGLIORATO il 13/10/2026. Prima la difficolta' era il numero di altri modelli
+# con qualita' >= 0.5. Sulla scelta multipla e' lo stesso (la qualita' vale 0 o
+# 1, e la media degli altri ha 5 livelli), ma sulle risposte libere, dove
+# l'AlignScore medio e' 0.10-0.24, circa l'80% delle domande finiva al livello 0
+# e l'abbinamento non cambiava nulla. Ora, quando la qualita' e' continua, la
+# media degli altri modelli viene divisa in n_bins fasce di uguale numerosita',
+# calcolate sulle domande dei due strati insieme.
 # ---------------------------------------------------------------------------
 
-def _aligned_correctness(per, dataset, models, threshold):
-    """Matrice (domande x modelli) di correttezza 0/1 per un dataset, con le
-    domande allineate fra modelli (instance_index se c'e', altrimenti ordine)."""
+def _aligned_quality(per, dataset, models):
+    """Matrice (domande x modelli) della qualita' delle risposte per un dataset,
+    con le domande allineate fra modelli (instance_index se c'e', altrimenti
+    ordine)."""
     cols = {}
     for m in models:
         cell = per[(per["model"] == m) & (per["dataset"] == dataset)]
         if cell.empty:
             return None, None
-        key = cell["instance_index"].to_numpy() if "instance_index" in cell.columns \
-            else np.arange(len(cell))
-        cols[m] = pd.Series((cell["quality"].to_numpy(float) >= threshold).astype(float), index=key)
+        key = cell["instance_index"].to_numpy() if "instance_index" in cell.columns             else np.arange(len(cell))
+        cols[m] = pd.Series(cell["quality"].to_numpy(float), index=key)
     frame = pd.DataFrame(cols).dropna()
     return frame, frame.index.to_numpy()
 
 
-def severity_matched(per, dataset_a, dataset_b, max_rejection=0.5, threshold=0.5,
+def difficulty_levels(mean_a, mean_b, n_bins=5):
+    """Livelli di difficolta' dei due strati dalla qualita' media degli altri
+    modelli. Se le qualita' sono solo 0/1 (accuracy), la media ha gia' pochi
+    valori distinti e si usano quelli; altrimenti si divide in n_bins fasce di
+    uguale numerosita' sulle domande dei due strati insieme."""
+    pooled = np.concatenate([mean_a, mean_b])
+    distinct = np.unique(np.round(pooled, 9))
+    if len(distinct) <= n_bins + 1:
+        return np.round(mean_a, 9), np.round(mean_b, 9)
+    edges = np.unique(np.quantile(pooled, np.linspace(0, 1, n_bins + 1)[1:-1]))
+    return np.searchsorted(edges, mean_a, side="right"), np.searchsorted(edges, mean_b, side="right")
+
+
+def severity_matched(per, dataset_a, dataset_b, max_rejection=0.5, n_bins=5,
                      n_rep=50, seed=3407):
     """PRR di ogni metodo e modello sui due strati, completo e a parita' di
     difficolta'. Ritorna un DataFrame (vuoto se servono dati che mancano:
@@ -584,8 +612,8 @@ def severity_matched(per, dataset_a, dataset_b, max_rejection=0.5, threshold=0.5
                     & set(per[per["dataset"] == dataset_b]["model"]))
     if len(models) < 3:
         return pd.DataFrame()
-    corr_a, keys_a = _aligned_correctness(per, dataset_a, models, threshold)
-    corr_b, keys_b = _aligned_correctness(per, dataset_b, models, threshold)
+    corr_a, keys_a = _aligned_quality(per, dataset_a, models)
+    corr_b, keys_b = _aligned_quality(per, dataset_b, models)
     if corr_a is None or corr_b is None:
         return pd.DataFrame()
     rng = np.random.default_rng(seed)
@@ -593,8 +621,8 @@ def severity_matched(per, dataset_a, dataset_b, max_rejection=0.5, threshold=0.5
     meta = {"model", "dataset", "instance_index", "quality", "greedy_text"}
     for m in models:
         others = [o for o in models if o != m]
-        diff_a = corr_a[others].sum(axis=1).to_numpy()
-        diff_b = corr_b[others].sum(axis=1).to_numpy()
+        diff_a, diff_b = difficulty_levels(corr_a[others].mean(axis=1).to_numpy(),
+                                           corr_b[others].mean(axis=1).to_numpy(), n_bins)
         cell_a = per[(per["model"] == m) & (per["dataset"] == dataset_a)]
         cell_b = per[(per["model"] == m) & (per["dataset"] == dataset_b)]
         if "instance_index" in cell_a.columns:
@@ -634,4 +662,65 @@ def severity_matched(per, dataset_a, dataset_b, max_rejection=0.5, threshold=0.5
                 "acc_b_matched": float(np.mean([np.nanmean(qb[j]) for _, j in samples])),
                 "n_a": len(qa), "n_b": len(qb), "n_matched_per_stratum": n_matched,
             })
+    return pd.DataFrame(rows)
+
+
+# ---------------------------------------------------------------------------
+# Quantizzazione: differenza appaiata fra le due varianti dello stesso modello.
+#
+# Aggiunto il 13/10/2026. Il confronto fra 4 bit e bf16 riportava solo i due
+# PRR con i loro intervalli, che si sovrappongono quasi sempre; ma le due
+# varianti rispondono alle STESSE domande, quindi gli errori sono correlati e il
+# confronto giusto e' sulla differenza, ricampionando le domande insieme per
+# entrambe (bootstrap appaiato). Una differenza e' segnalata come significativa
+# se il suo intervallo esclude lo zero alla soglia di Bonferroni sui metodi del
+# dataset (alpha / numero di metodi), come nei confronti appaiati fra metodi.
+# ---------------------------------------------------------------------------
+
+QUANT_SUFFIXES = (" 4-bit nf4", " bf16")
+
+
+def quant_paired_differences(per, max_rejection=0.5, n_resamples=500, seed=3407, alpha=0.05):
+    """Per ogni modello del confronto quantizzazione, dataset e metodo: PRR delle
+    due varianti, differenza bf16 - 4 bit con intervallo bootstrap appaiato al
+    (1-alpha) e alla soglia di Bonferroni, e accuracy delle due varianti.
+    `per` e' results_quant_comparison_per_instance.csv."""
+    meta = {"model", "dataset", "instance_index", "quality", "greedy_text"}
+    methods = [c for c in per.columns if c not in meta]
+    rows = []
+    bases = sorted({m[:-len(s)] for m in per["model"].unique() for s in QUANT_SUFFIXES if m.endswith(s)})
+    rng = np.random.default_rng(seed)
+    for base in bases:
+        lab_q, lab_f = base + QUANT_SUFFIXES[0], base + QUANT_SUFFIXES[1]
+        for ds in sorted(per["dataset"].unique()):
+            cq = per[(per["model"] == lab_q) & (per["dataset"] == ds)]
+            cf = per[(per["model"] == lab_f) & (per["dataset"] == ds)]
+            if cq.empty or cf.empty:
+                continue
+            common = np.intersect1d(cq["instance_index"], cf["instance_index"])
+            cq = cq.set_index("instance_index").loc[common]
+            cf = cf.set_index("instance_index").loc[common]
+            qq, qf = cq["quality"].to_numpy(float), cf["quality"].to_numpy(float)
+            n = len(common)
+            idx = [rng.integers(0, n, size=n) for _ in range(n_resamples)]
+            usable = [m for m in methods if cq[m].notna().any() and cf[m].notna().any()]
+            a_bonf = alpha / max(len(usable), 1)
+            for m in usable:
+                uq, uf = cq[m].to_numpy(float), cf[m].to_numpy(float)
+                pq, pf = prr_normalized(uq, qq, max_rejection), prr_normalized(uf, qf, max_rejection)
+                diffs = np.array([prr_normalized(uf[i], qf[i], max_rejection)
+                                  - prr_normalized(uq[i], qq[i], max_rejection) for i in idx])
+                diffs = diffs[np.isfinite(diffs)]
+                if len(diffs) < n_resamples // 2:
+                    continue
+                lo, hi = np.percentile(diffs, [100 * alpha / 2, 100 * (1 - alpha / 2)])
+                lo_b, hi_b = np.percentile(diffs, [100 * a_bonf / 2, 100 * (1 - a_bonf / 2)])
+                rows.append({
+                    "model": base, "dataset": ds, "method": m, "n_instances": n,
+                    "prr_4bit": pq, "prr_bf16": pf, "diff_bf16_minus_4bit": pf - pq,
+                    "diff_ci_low": lo, "diff_ci_high": hi,
+                    "diff_ci_low_bonferroni": lo_b, "diff_ci_high_bonferroni": hi_b,
+                    "significant_bonferroni": bool(lo_b > 0 or hi_b < 0),
+                    "acc_4bit": float(np.nanmean(qq)), "acc_bf16": float(np.nanmean(qf)),
+                })
     return pd.DataFrame(rows)

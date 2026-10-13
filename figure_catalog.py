@@ -175,11 +175,27 @@ CATALOG = [
         "caption": ("Mean PRR of each UQ method for the same model (LFM2-1.2B by default) in 4-bit NF4 "
                     "quantization and in bf16 half precision, averaged over the selective QA datasets, "
                     "with 95% confidence intervals. Both variants answer the same questions."),
-        "reading": (PRR_RANGE + " A method is affected by quantization only if the intervals of the two "
-                    "variants do not overlap; for a stricter comparison see the paired tests of "
-                    "paired_comparisons.py."),
+        "reading": (PRR_RANGE + " Overlapping intervals do not mean that the two variants are equivalent: "
+                    "since they answer the same questions, the appropriate comparison is the paired one of the "
+                    "next figure."),
         "function": "fig_quant_comparison",
         "data": ["results_quant_comparison_mapped.csv"],
+    },
+    {
+        "file": "fig_quant_paired.png",
+        "section": "quant",
+        "title": "Paired difference between bf16 and 4-bit quantization, per method and dataset",
+        "caption": ("For each UQ method and dataset, the difference between the PRR obtained in bf16 and in "
+                    "4-bit NF4 quantization by the same model on the same questions, with a paired bootstrap "
+                    "interval at the Bonferroni-corrected level over the methods of the dataset. Panel titles "
+                    "report the accuracy of the two variants."),
+        "reading": ("x axis: PRR(bf16) - PRR(4-bit); positive values mean that the method works better in "
+                    "bf16, negative values that it works better in 4-bit. Red points are differences whose "
+                    "interval excludes zero; with about a hundred comparisons, one or two of them are expected "
+                    "by chance alone. Because both variants answer the same questions, this paired comparison "
+                    "is more sensitive than comparing the two intervals of the previous figure."),
+        "function": "fig_quant_paired",
+        "data": ["results_quant_comparison_per_instance.csv", "quant_paired_differences.csv"],
     },
     # --------------------------------------------------------- griglia clinica
     {

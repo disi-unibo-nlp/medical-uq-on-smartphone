@@ -24,6 +24,7 @@ import pandas as pd
 
 from analysis_lib import (
     FAMILY_ORDER,
+    quant_paired_differences,
     VERBALIZED_LABELS,
     aggregate_across_datasets,
     family_of,
@@ -674,11 +675,52 @@ def fig_quant_comparison(results_dir):
     ax.axvline(0, color="black", linewidth=0.8)
     ax.legend(fontsize=8, loc="lower right")
     add_note(fig,
-             "Un metodo peggiora davvero con la quantizzazione solo se il suo intervallo di confidenza "
-             "non si sovrappone a quello\ndell'altra variante. Per un confronto piu' stringente serve "
-             "il test appaiato (paired_comparisons.py), perche' le due varianti\nsono valutate sulle "
-             "stesse domande.", left=0.34)
+             "Intervalli che si sovrappongono non bastano a dire che le due varianti sono uguali: "
+             "sono valutate sulle stesse domande,\nquindi il confronto giusto e' sulla differenza "
+             "appaiata (fig_quant_paired.png).", left=0.34)
     save(fig, results_dir, "fig_quant_comparison.png")
+
+
+def fig_quant_paired(results_dir):
+    """Differenza appaiata di PRR fra bf16 e 4 bit, per metodo e dataset, con
+    l'intervallo bootstrap alla soglia di Bonferroni (vedi
+    analysis_lib.quant_paired_differences). Scrive anche quant_paired_differences.csv."""
+    path = os.path.join(results_dir, "results_quant_comparison_per_instance.csv")
+    if not os.path.exists(path):
+        print("  results_quant_comparison_per_instance.csv assente, salto il test appaiato.")
+        return
+    res = quant_paired_differences(pd.read_csv(path))
+    if res.empty:
+        return
+    res.to_csv(os.path.join(results_dir, "quant_paired_differences.csv"), index=False)
+    print(f"Salvato: {os.path.join(results_dir, 'quant_paired_differences.csv')}")
+    for model_name, sub in res.groupby("model"):
+        datasets = sorted(sub["dataset"].unique())
+        ordine = sub.groupby("method")["diff_bf16_minus_4bit"].mean().sort_values().index.tolist()
+        y = np.arange(len(ordine))
+        fig, axes = plt.subplots(1, len(datasets), figsize=(3.6 * len(datasets), max(6, 0.3 * len(ordine) + 2)),
+                                 sharey=True, squeeze=False)
+        for ax, ds in zip(axes[0], datasets):
+            d = sub[sub["dataset"] == ds].set_index("method").reindex(ordine)
+            colori = np.where(d["significant_bonferroni"].fillna(False), "tab:red", "tab:blue")
+            err = np.vstack([(d["diff_bf16_minus_4bit"] - d["diff_ci_low_bonferroni"]).clip(lower=0).fillna(0),
+                             (d["diff_ci_high_bonferroni"] - d["diff_bf16_minus_4bit"]).clip(lower=0).fillna(0)])
+            ax.errorbar(d["diff_bf16_minus_4bit"], y, xerr=err, fmt="none", ecolor="0.6", elinewidth=0.8)
+            ax.scatter(d["diff_bf16_minus_4bit"], y, c=colori, s=18, zorder=3)
+            ax.axvline(0, color="black", linewidth=0.8)
+            r = d.iloc[0]
+            ax.set_title(f"{ds}\naccuracy 4 bit {r['acc_4bit']:.3f} | bf16 {r['acc_bf16']:.3f}", fontsize=8)
+            ax.set_xlabel("PRR bf16 - PRR 4 bit", fontsize=8)
+        axes[0][0].set_yticks(y)
+        axes[0][0].set_yticklabels(ordine, fontsize=7)
+        fig.suptitle(f"{model_name}: differenza appaiata di PRR fra bf16 e 4 bit, per metodo e dataset",
+                     fontsize=10)
+        add_note(fig,
+                 "Punto: differenza di PRR sulle stesse domande. Barra: intervallo bootstrap appaiato alla "
+                 "soglia di Bonferroni sui metodi del dataset.\nIn rosso le differenze il cui intervallo "
+                 "esclude lo zero. A destra dello zero il metodo funziona meglio in bf16, a sinistra in "
+                 "4 bit.", left=0.24, top=0.88)
+        save(fig, results_dir, "fig_quant_paired.png")
 
 
 def fig_timing_full_cost(results_dir):
@@ -1310,6 +1352,7 @@ def _disegna_tutto(results_dir):
             rd, "B", "fig_b_reflexive.png",
             "Mean PRR aggregato su selective QA (~ Fig. 3 Vashurin et al., reflexive/black-box)")),
         ("fig_quant_comparison", lambda: fig_quant_comparison(rd)),
+        ("fig_quant_paired", lambda: fig_quant_paired(rd)),
         ("fig_severity_grid", lambda: fig_severity_grid(rd)),
         ("fig_tabella_accuracy", lambda: table_accuracy(stats, rd)),
         ("fig_tabella_prr_accuracy", lambda: table_prr_vs_accuracy(stats, rd)),
