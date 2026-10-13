@@ -24,7 +24,14 @@ import pandas as pd
 
 from analysis_lib import (
     FAMILY_ORDER,
+    PARETO_CLEAR,
+    PARETO_FRONTIER,
+    PARETO_WITHIN_CI,
+    paired_model_differences,
+    pareto_status,
+    power_analysis,
     quant_paired_differences,
+    verbalized_sensitivity,
     VERBALIZED_LABELS,
     aggregate_across_datasets,
     family_of,
@@ -723,6 +730,139 @@ def fig_quant_paired(results_dir):
         save(fig, results_dir, "fig_quant_paired.png")
 
 
+def table_verbalized_sensitivity(results_dir):
+    """Sensibilita' del PRR dei metodi verbalized alle convenzioni sulle
+    confidenze non estraibili e in percentuale (vedi
+    analysis_lib.verbalized_sensitivity). Scrive anche verbalized_sensitivity.csv."""
+    frames = []
+    for style, col in (("numeric", "Verbalized1S_numeric"), ("linguistic", "Linguistic1S_linguistic")):
+        path = os.path.join(results_dir, f"results_verbalized_{style}_per_instance.csv")
+        if os.path.exists(path):
+            per = pd.read_csv(path)
+            if col in per.columns:
+                frames.append(verbalized_sensitivity(per, col).assign(style=style))
+    if not frames:
+        print("  per-istanza dei verbalized assenti, salto la sensibilita'.")
+        return
+    res = pd.concat(frames, ignore_index=True)
+    res.to_csv(os.path.join(results_dir, "verbalized_sensitivity.csv"), index=False)
+    print(f"Salvato: {os.path.join(results_dir, 'verbalized_sensitivity.csv')}")
+    res = res.assign(model=pd.Categorical(res["model"], _ordina_modelli(res["model"]), ordered=True))
+    res = res.sort_values(["style", "model", "dataset"])
+    df = pd.DataFrame({
+        "stile": res["style"], "modello": res["model"].astype(str), "dataset": res["dataset"],
+        "non estraibili": res["parse_failure_rate"].map("{:.1%}".format),
+        "in percentuale": res["percent_rate"].map("{:.1%}".format),
+        "PRR riportato": res["prr_reported"].map("{:.3f}".format),
+        "PRR, non estraibili = minima conf.": res["prr_failure_as_min_confidence"].map("{:.3f}".format),
+        "PRR, percentuali riportate in [0,1]": res["prr_percent_rescaled"].map("{:.3f}".format),
+    })
+    fig, ax = plt.subplots(figsize=(15, 0.8 + 0.3 * len(df)))
+    _tabella_immagine(fig, ax, df, col_widths=[0.08, 0.13, 0.08, 0.1, 0.1, 0.1, 0.18, 0.18], fontsize=7.5)
+    ax.set_title("Metodi verbalized: quanto il PRR dipende dalle convenzioni sulle confidenze anomale",
+                 fontsize=11, pad=16)
+    add_note(fig,
+             "PRR riportato: confidenza non estraibile = massima confidenza (convenzione di lm-polygraph), "
+             "confidenza in percentuale letta cosi' com'e' (95 = piu' sicura di 1).\nColonne a destra: le "
+             "stesse risposte con una convenzione diversa. Se i tre valori sono vicini la conclusione non "
+             "dipende dalla convenzione;\nse sono lontani, il PRR di quella cella misura soprattutto il "
+             "rispetto del formato.")
+    save(fig, results_dir, "fig_tabella_verbalized_sensitivity.png")
+
+
+def table_power(results_dir):
+    """Analisi di potenza (analysis_lib.power_analysis): domande necessarie per
+    separare due dei metodi migliori di una cella che differiscono di 0.03 o
+    0.05 di PRR. Scrive anche power_analysis.csv."""
+    frames = []
+    for name in ("per_instance_scores.csv", "results_severity_grid_per_instance.csv"):
+        path = os.path.join(results_dir, name)
+        if os.path.exists(path):
+            frames.append(power_analysis(pd.read_csv(path)))
+    if not frames:
+        return
+    res = pd.concat(frames, ignore_index=True)
+    res.to_csv(os.path.join(results_dir, "power_analysis.csv"), index=False)
+    print(f"Salvato: {os.path.join(results_dir, 'power_analysis.csv')}")
+    res = res.assign(model=pd.Categorical(res["model"], _ordina_modelli(res["model"]), ordered=True))
+    res = res.sort_values(["dataset", "model"])
+    df = pd.DataFrame({
+        "dataset": res["dataset"], "modello": res["model"].astype(str),
+        "domande attuali": res["n_instances"].astype(int).astype(str),
+        "dev. std. differenza": res["sd_paired_difference"].map("{:.3f}".format),
+        "domande per delta 0.03": res["n_needed_delta_0.03"].map("{:,}".format),
+        "domande per delta 0.05": res["n_needed_delta_0.05"].map("{:,}".format),
+    })
+    fig, ax = plt.subplots(figsize=(13, 0.8 + 0.3 * len(df)))
+    tab = _tabella_immagine(fig, ax, df, col_widths=[0.16, 0.16, 0.13, 0.15, 0.18, 0.18], fontsize=7.5)
+    for (r, c), cella in tab.get_celld().items():
+        if r == 0 or c not in (4, 5):
+            continue
+        riga = res.iloc[r - 1]
+        necessarie = riga["n_needed_delta_0.03"] if c == 4 else riga["n_needed_delta_0.05"]
+        cella.set_facecolor("#dff0d8" if necessarie <= riga["n_instances"] else "#f8d7da")
+    ax.set_title("Analisi di potenza: domande necessarie per separare due dei metodi migliori",
+                 fontsize=11, pad=16)
+    add_note(fig,
+             "Deviazione standard della differenza di PRR fra coppie dei 5 metodi migliori con classifiche "
+             "diverse (bootstrap appaiato, mediana sulle coppie). Domande necessarie per riconoscere\n"
+             "una differenza delta con potenza 80% a livello 5% bilaterale, per un singolo confronto (con "
+             "Bonferroni ne servono di piu'). Verde: le domande attuali bastano; rosso: no.")
+    save(fig, results_dir, "fig_tabella_potenza.png")
+
+
+def fig_medgemma_vs_gemma3(results_dir):
+    """MedGemma contro Gemma3 sulle stesse domande: differenza appaiata di PRR
+    per metodo e dataset (analysis_lib.paired_model_differences), sui dataset
+    generali e su quelli clinici. Scrive anche medgemma_vs_gemma3.csv."""
+    frames = [pd.read_csv(os.path.join(results_dir, f))
+              for f in ("per_instance_scores.csv", "results_severity_grid_per_instance.csv")
+              if os.path.exists(os.path.join(results_dir, f))]
+    if not frames:
+        return
+    per = pd.concat(frames, ignore_index=True)
+    a, b = "Gemma3-4B-it", "MedGemma-4B-it"
+    if not {a, b} <= set(per["model"]):
+        print("  Gemma3 o MedGemma assenti, salto il confronto.")
+        return
+    res = paired_model_differences(per, a, b)
+    if res.empty:
+        return
+    res.to_csv(os.path.join(results_dir, "medgemma_vs_gemma3.csv"), index=False)
+    print(f"Salvato: {os.path.join(results_dir, 'medgemma_vs_gemma3.csv')}")
+    ordine_ds = [d for d in ("CoQA", "TriviaQA", "MMLU", "GSM8k", "MedQAbstain-LT", "MedQAbstain-Safe",
+                             "MedicationQA", "MedQuAD") if d in set(res["dataset"])]
+    ordine = res.groupby("method")["diff_b_minus_a"].mean().sort_values().index.tolist()
+    y = np.arange(len(ordine))
+    fig, axes = plt.subplots(2, (len(ordine_ds) + 1) // 2, figsize=(3.4 * ((len(ordine_ds) + 1) // 2), 2 * max(5, 0.28 * len(ordine) + 1.5)),
+                             sharey=True, squeeze=False)
+    for ax, ds in zip(axes.ravel(), ordine_ds):
+        d = res[res["dataset"] == ds].set_index("method").reindex(ordine)
+        colori = np.where(d["significant_bonferroni"].fillna(False), "tab:red", "tab:blue")
+        err = np.vstack([(d["diff_b_minus_a"] - d["diff_ci_low_bonferroni"]).clip(lower=0).fillna(0),
+                         (d["diff_ci_high_bonferroni"] - d["diff_b_minus_a"]).clip(lower=0).fillna(0)])
+        ax.errorbar(d["diff_b_minus_a"], y, xerr=err, fmt="none", ecolor="0.6", elinewidth=0.8)
+        ax.scatter(d["diff_b_minus_a"], y, c=colori, s=14, zorder=3)
+        ax.axvline(0, color="black", linewidth=0.8)
+        r = d.iloc[0]
+        ax.set_title(f"{ds}\naccuracy Gemma3 {r['acc_a']:.2f} | MedGemma {r['acc_b']:.2f}", fontsize=7.5)
+        ax.tick_params(labelsize=6.5)
+    for ax in axes.ravel()[len(ordine_ds):]:
+        ax.set_visible(False)
+    for row in axes:
+        row[0].set_yticks(y)
+        row[0].set_yticklabels(ordine, fontsize=6.5)
+    fig.suptitle("MedGemma contro Gemma3: differenza appaiata di PRR (MedGemma - Gemma3), per metodo e dataset",
+                 fontsize=10)
+    add_note(fig,
+             "I due modelli hanno la stessa architettura e dimensione e rispondono alle stesse domande; la "
+             "differenza e' calcolata domanda per domanda.\nBarra: intervallo bootstrap appaiato alla soglia "
+             "di Bonferroni sui metodi del dataset; in rosso le differenze che escludono lo zero. A destra\n"
+             "dello zero il metodo funziona meglio su MedGemma. Va letta con l'accuracy nel titolo: un PRR "
+             "diverso puo' venire anche da risposte diverse.", left=0.16, top=0.92)
+    save(fig, results_dir, "fig_medgemma_vs_gemma3.png")
+
+
 def fig_timing_full_cost(results_dir):
     """Costo pieno standalone per istanza, accanto al costo marginale.
 
@@ -913,28 +1053,35 @@ def fig_prr_vs_scale_by_family(results_dir):
     if df.empty:
         return
 
-    curve = df.groupby(["famiglia", "params_B"], as_index=False).agg(
+    # MIGLIORATO il 13/10/2026: un punto per MODELLO, non per numero di
+    # parametri (prima il punto a 4B mescolava Gemma3 e MedGemma), e la barra e'
+    # la deviazione standard fra i METODI della famiglia, dopo aver mediato ogni
+    # metodo sui dataset (prima includeva anche la variabilita' fra dataset).
+    per_metodo = df.groupby(["model", "famiglia", "paper_label"], as_index=False)["value"].mean()
+    curve = per_metodo.groupby(["model", "famiglia"], as_index=False).agg(
         prr=("value", "mean"), sd=("value", "std"), n=("value", "size"))
+    modelli = _ordina_modelli(curve["model"])
+    famiglie = [f for f in FAMILY_ORDER if f in set(curve["famiglia"])]
+    larghezza = 0.8 / max(len(famiglie), 1)
 
-    fig, ax = plt.subplots(figsize=(9, 6))
-    for famiglia in FAMILY_ORDER:
-        sub = curve[curve["famiglia"] == famiglia].sort_values("params_B")
-        if sub.empty:
-            continue
-        ax.errorbar(sub["params_B"], sub["prr"], yerr=sub["sd"].fillna(0),
-                    marker="o", capsize=3, linestyle="none", label=famiglia)
-    ax.set_xscale("log")
-    ax.set_xlabel("Parametri del modello (miliardi, scala log)")
-    ax.set_ylabel("Mean PRR (media sui metodi della famiglia e sui dataset)")
-    ax.set_title("Affidabilita' per famiglia di metodi, al variare della scala")
+    fig, ax = plt.subplots(figsize=(10, 6))
+    for j, famiglia in enumerate(famiglie):
+        sub = curve[curve["famiglia"] == famiglia].set_index("model").reindex(modelli)
+        x = np.arange(len(modelli)) + (j - (len(famiglie) - 1) / 2) * larghezza
+        ax.errorbar(x, sub["prr"], yerr=sub["sd"].fillna(0), marker="o", capsize=3,
+                    linestyle="none", label=famiglia, color=f"C{j}")
+    ax.axhline(0, color="black", linewidth=0.8)
+    ax.set_xticks(np.arange(len(modelli)))
+    ax.set_xticklabels([f"{m}\n({MODEL_PARAMS_B.get(m, '?')}B)" for m in modelli], fontsize=8)
+    ax.set_ylabel("Mean PRR (media sui metodi della famiglia)")
+    ax.set_title("Affidabilita' per famiglia di metodi, modello per modello")
     ax.legend(fontsize=8)
-    ax.grid(linewidth=0.3, alpha=0.5)
+    ax.grid(axis="y", linewidth=0.3, alpha=0.5)
     add_note(fig,
-             "Le barre verticali sono la dispersione fra i metodi della stessa famiglia, non un "
-             "intervallo di confidenza.\nLe famiglie seguono la ripartizione standard della "
-             "letteratura, da confrontare con la Sezione 3 del paper: vedi\nMETHOD_FAMILIES in "
-             "analysis_lib.py. Solo punti, niente linee: i modelli appartengono a famiglie diverse "
-             "(LFM2, Gemma, Mistral)\ne non stanno su una stessa curva di scala.")
+             "Ogni metodo e' prima mediato sui dataset; il punto e' la media fra i metodi della famiglia, "
+             "la barra la loro deviazione standard\n(non un intervallo di confidenza). Le famiglie seguono "
+             "METHOD_FAMILIES in analysis_lib.py. Un punto per modello: Gemma3 e MedGemma\nhanno la stessa "
+             "dimensione ma restano separati. Niente linee: i modelli appartengono a famiglie diverse.")
     save(fig, results_dir, "fig_prr_vs_scale_by_family.png")
 
 
@@ -1012,22 +1159,27 @@ def fig_pareto(results_dir):
         return
     punti = punti.sort_values("seconds_full_per_instance")
 
-    frontiera_idx, migliore = [], -np.inf
-    for idx, row in punti.iterrows():
-        if row["value"] > migliore:
-            frontiera_idx.append(idx)
-            migliore = row["value"]
-    frontiera = punti.loc[frontiera_idx]
+    # MIGLIORATO il 13/10/2026: oltre alla frontiera sulle stime puntuali, si
+    # distingue chi e' dominato in modo netto da chi lo e' solo entro
+    # l'incertezza (vedi analysis_lib.pareto_status).
+    stato = pareto_status(punti["paper_label"].tolist(), punti["seconds_full_per_instance"],
+                          punti["value"], punti["ci"])
+    stato.to_csv(os.path.join(results_dir, "pareto_status.csv"), index=False)
+    punti = punti.assign(status=stato["status"].to_numpy())
+    frontiera = punti[punti["status"] == PARETO_FRONTIER]
 
     fig, ax = plt.subplots(figsize=(11, 7))
     if punti["ci"].notna().any():
         ax.errorbar(punti["seconds_full_per_instance"], punti["value"], yerr=punti["ci"],
                     fmt="none", ecolor="0.75", elinewidth=0.8, capsize=2, zorder=1,
                     label="intervallo di confidenza al 95%")
-    ax.scatter(punti["seconds_full_per_instance"], punti["value"], s=34,
-               color="0.6", label="metodi dominati", zorder=2)
+    for st, colore, etichetta in ((PARETO_CLEAR, "0.75", "chiaramente dominati"),
+                                  (PARETO_WITHIN_CI, "tab:orange", "dominati solo entro l'incertezza")):
+        sub = punti[punti["status"] == st]
+        ax.scatter(sub["seconds_full_per_instance"], sub["value"], s=34, color=colore,
+                   label=etichetta, zorder=2)
     ax.scatter(frontiera["seconds_full_per_instance"], frontiera["value"], s=68,
-               color="tab:red", label="frontiera di Pareto", zorder=3)
+               color="tab:red", label="frontiera di Pareto (stime puntuali)", zorder=3)
     ax.plot(frontiera["seconds_full_per_instance"], frontiera["value"],
             color="tab:red", linewidth=1.0, linestyle="--", zorder=1)
     for _, r in frontiera.iterrows():
@@ -1043,9 +1195,10 @@ def fig_pareto(results_dir):
              "Un metodo e' dominato se ne esiste un altro insieme piu' economico e piu' affidabile: "
              "sceglierlo non e' mai razionale.\nLa frontiera dice, per ogni budget di calcolo, la "
              "migliore affidabilita' raggiungibile e con quale metodo -- e' la figura\nche risponde "
-             "alla domanda del deployment on-device. Le barre grigie sono intervalli al 95%: due "
-             "metodi le cui barre si sovrappongono\nlargamente non sono distinguibili, e la "
-             "frontiera fra loro va letta come indicativa, non come una classifica."
+             "alla domanda del deployment on-device. In arancione i metodi dominati solo entro "
+             "l'incertezza: un metodo piu' economico\nli supera, ma gli intervalli al 95% si "
+             "sovrappongono. In grigio quelli chiaramente dominati: un metodo che costa meno ha un "
+             "intervallo\ntutto sopra il loro. Elenco completo in pareto_status.csv."
              + ("" if "needs_cross_encoder" in t.columns else
                 "\nATTENZIONE: costi prodotti prima della correzione del calcolo delle dipendenze: "
                 "CCP, TokenSAR, SAR, SentenceSAR,\nLabel Prob., PMI e P(True) risultano piu' "
@@ -1103,7 +1256,11 @@ def table_costi(results_dir):
              "Il tempo marginale e' la sola aritmetica su statistiche gia' pronte, utile a chi "
              "calcola molte tecniche insieme. Il tempo pieno\ne' quello che conta per il deployment "
              "on-device: somma i tempi misurati di tutti i calcolatori da cui il metodo dipende\n"
-             "(generazione greedy, K campioni, modello NLI, cross-encoder, forward extra del modello)."
+             "(generazione greedy, K campioni, modello NLI, cross-encoder, forward extra del modello).\n"
+             "TokenSAR: in lm-polygraph il calcolatore del cross-encoder lavora insieme sulla risposta e "
+             "sui K campioni, quindi gli vengono addebitati anche\nquesti; un'implementazione dedicata "
+             "userebbe solo la risposta greedy e costerebbe molto meno (il costo riportato e' un limite "
+             "superiore)."
              + nota_extra)
     save(fig, results_dir, "fig_tabella_costi.png")
 
@@ -1369,6 +1526,9 @@ def _disegna_tutto(results_dir):
             rd, f"parse_failure_rate_{style}.csv", f"Parse-failure rate, confidenza {style}",
             f"fig_tabella_parse_failure_{style}.png", nota_parse_failure)))
     figure.append(("fig_tabella_silent_failure", lambda: table_silent_failure(rd)))
+    figure.append(("fig_tabella_verbalized_sensitivity", lambda: table_verbalized_sensitivity(rd)))
+    figure.append(("fig_tabella_potenza", lambda: table_power(rd)))
+    figure.append(("fig_medgemma_vs_gemma3", lambda: fig_medgemma_vs_gemma3(rd)))
     figure.append(("fig_severity_matched", lambda: fig_severity_matched(rd)))
     figure.append(("fig_phase_timings", lambda: fig_phase_timings(rd)))
 

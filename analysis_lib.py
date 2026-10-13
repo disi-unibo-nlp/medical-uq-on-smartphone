@@ -680,47 +680,219 @@ def severity_matched(per, dataset_a, dataset_b, max_rejection=0.5, n_bins=5,
 QUANT_SUFFIXES = (" 4-bit nf4", " bf16")
 
 
+def paired_model_differences(per, model_a, model_b, max_rejection=0.5, n_resamples=500, seed=3407,
+                             alpha=0.05):
+    """Per ogni dataset e metodo: PRR di due modelli valutati sulle stesse
+    domande, differenza b - a con intervallo bootstrap appaiato al (1-alpha) e
+    alla soglia di Bonferroni sui metodi del dataset, e accuracy dei due."""
+    meta = {"model", "dataset", "instance_index", "quality", "greedy_text"}
+    methods = [c for c in per.columns if c not in meta]
+    rng = np.random.default_rng(seed)
+    rows = []
+    for ds in sorted(per["dataset"].unique()):
+        ca = per[(per["model"] == model_a) & (per["dataset"] == ds)]
+        cb = per[(per["model"] == model_b) & (per["dataset"] == ds)]
+        if ca.empty or cb.empty:
+            continue
+        common = np.intersect1d(ca["instance_index"], cb["instance_index"])
+        ca = ca.set_index("instance_index").loc[common]
+        cb = cb.set_index("instance_index").loc[common]
+        qa, qb = ca["quality"].to_numpy(float), cb["quality"].to_numpy(float)
+        n = len(common)
+        idx = [rng.integers(0, n, size=n) for _ in range(n_resamples)]
+        usable = [m for m in methods if ca[m].notna().any() and cb[m].notna().any()]
+        a_bonf = alpha / max(len(usable), 1)
+        for m in usable:
+            ua, ub = ca[m].to_numpy(float), cb[m].to_numpy(float)
+            pa, pb = prr_normalized(ua, qa, max_rejection), prr_normalized(ub, qb, max_rejection)
+            diffs = np.array([prr_normalized(ub[i], qb[i], max_rejection)
+                              - prr_normalized(ua[i], qa[i], max_rejection) for i in idx])
+            diffs = diffs[np.isfinite(diffs)]
+            if len(diffs) < n_resamples // 2:
+                continue
+            lo, hi = np.percentile(diffs, [100 * alpha / 2, 100 * (1 - alpha / 2)])
+            lo_b, hi_b = np.percentile(diffs, [100 * a_bonf / 2, 100 * (1 - a_bonf / 2)])
+            rows.append({
+                "model_a": model_a, "model_b": model_b, "dataset": ds, "method": m, "n_instances": n,
+                "prr_a": pa, "prr_b": pb, "diff_b_minus_a": pb - pa,
+                "diff_ci_low": lo, "diff_ci_high": hi,
+                "diff_ci_low_bonferroni": lo_b, "diff_ci_high_bonferroni": hi_b,
+                "significant_bonferroni": bool(lo_b > 0 or hi_b < 0),
+                "acc_a": float(np.nanmean(qa)), "acc_b": float(np.nanmean(qb)),
+            })
+    return pd.DataFrame(rows)
+
+
 def quant_paired_differences(per, max_rejection=0.5, n_resamples=500, seed=3407, alpha=0.05):
     """Per ogni modello del confronto quantizzazione, dataset e metodo: PRR delle
     due varianti, differenza bf16 - 4 bit con intervallo bootstrap appaiato al
     (1-alpha) e alla soglia di Bonferroni, e accuracy delle due varianti.
     `per` e' results_quant_comparison_per_instance.csv."""
+    frames = []
+    bases = sorted({m[:-len(s)] for m in per["model"].unique() for s in QUANT_SUFFIXES if m.endswith(s)})
+    for base in bases:
+        r = paired_model_differences(per, base + QUANT_SUFFIXES[0], base + QUANT_SUFFIXES[1],
+                                     max_rejection, n_resamples, seed, alpha)
+        if r.empty:
+            continue
+        frames.append(pd.DataFrame({
+            "model": base, "dataset": r["dataset"], "method": r["method"], "n_instances": r["n_instances"],
+            "prr_4bit": r["prr_a"], "prr_bf16": r["prr_b"], "diff_bf16_minus_4bit": r["diff_b_minus_a"],
+            "diff_ci_low": r["diff_ci_low"], "diff_ci_high": r["diff_ci_high"],
+            "diff_ci_low_bonferroni": r["diff_ci_low_bonferroni"],
+            "diff_ci_high_bonferroni": r["diff_ci_high_bonferroni"],
+            "significant_bonferroni": r["significant_bonferroni"],
+            "acc_4bit": r["acc_a"], "acc_bf16": r["acc_b"]}))
+    return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
+
+
+# ---------------------------------------------------------------------------
+# Verbalized: sensibilita' del PRR alle convenzioni sulle confidenze anomale.
+#
+# Aggiunto il 13/10/2026. Due casi in cui il PRR dei metodi verbalized dipende
+# da una convenzione e non dal modello:
+# - confidenza non estraibile: lm-polygraph la tratta come massima confidenza
+#   (UE_NAN_FILL), e un modello che non rispetta il formato non viene penalizzato;
+# - confidenza scritta in percentuale ("Confidence: 95"): la regex la legge come
+#   95, cioe' "piu' sicura di 1", e la risposta finisce in cima alla classifica.
+#   Succede solo a LFM2-350M (fino al 19% delle risposte su TriviaQA).
+# Qui il PRR viene ricalcolato con le convenzioni alternative, senza cambiare
+# quello riportato: se i valori restano vicini, la conclusione non dipende da
+# quelle convenzioni.
+# ---------------------------------------------------------------------------
+
+def verbalized_sensitivity(per, column, max_rejection=0.5):
+    """Per ogni modello e dataset: quota di confidenze non estraibili e in
+    percentuale, e PRR (a) come riportato, (b) con le non estraibili come minima
+    confidenza, (c) con le percentuali riportate in [0, 1]."""
+    rows = []
+    for (model, ds), cell in per.groupby(["model", "dataset"]):
+        ue = cell[column].to_numpy(float)
+        q = cell["quality"].to_numpy(float)
+        missing = np.isnan(ue)
+        conf = 1 - ue
+        percent = ~missing & (conf > 1) & (conf <= 100)
+        ue_rescaled = ue.copy()
+        ue_rescaled[percent] = 1 - conf[percent] / 100
+        rows.append({
+            "model": model, "dataset": ds, "n_instances": len(ue),
+            "parse_failure_rate": float(missing.mean()),
+            "percent_rate": float(percent.mean()),
+            "prr_reported": prr_normalized(np.where(missing, UE_NAN_FILL, ue), q, max_rejection),
+            "prr_failure_as_min_confidence": prr_normalized(np.where(missing, -UE_NAN_FILL, ue), q,
+                                                            max_rejection),
+            "prr_percent_rescaled": prr_normalized(np.where(missing, UE_NAN_FILL, ue_rescaled), q,
+                                                   max_rejection),
+        })
+    return pd.DataFrame(rows)
+
+
+# ---------------------------------------------------------------------------
+# Frontiera di Pareto costo-affidabilita' con una regola di dominanza che tiene
+# conto dell'incertezza.
+#
+# Aggiunto il 13/10/2026. Sulle stime puntuali un metodo e' "dominato" anche se
+# un metodo piu' economico lo supera di un millesimo di PRR, ben dentro il
+# rumore. Qui un metodo e' CHIARAMENTE dominato solo se un altro metodo costa
+# meno (o lo stesso) e il suo intervallo di confidenza sta tutto sopra quello
+# del primo; e' la regola piu' prudente possibile con i soli intervalli.
+# ---------------------------------------------------------------------------
+
+PARETO_FRONTIER = "frontiera"
+PARETO_WITHIN_CI = "dominato entro l'incertezza"
+PARETO_CLEAR = "chiaramente dominato"
+
+
+def pareto_status(labels, cost, value, ci):
+    """Stato di ogni metodo rispetto alla frontiera costo-affidabilita'.
+    cost: costo per istanza; value: PRR medio; ci: semiampiezza dell'intervallo
+    (NaN = sconosciuta, trattata come zero). Ritorna un DataFrame con label,
+    status e il metodo che domina chiaramente (se c'e')."""
+    cost = np.asarray(cost, float)
+    value = np.asarray(value, float)
+    ci = np.nan_to_num(np.asarray(ci, float), nan=0.0)
+    order = np.argsort(cost, kind="stable")
+    frontier, best = set(), -np.inf
+    for i in order:
+        if value[i] > best:
+            frontier.add(i)
+            best = value[i]
+    rows = []
+    for i in range(len(cost)):
+        dominator = None
+        for j in range(len(cost)):
+            if j != i and cost[j] <= cost[i] and value[j] - ci[j] > value[i] + ci[i]:
+                if dominator is None or cost[j] < cost[dominator]:
+                    dominator = j
+        if i in frontier:
+            status = PARETO_FRONTIER
+        elif dominator is not None:
+            status = PARETO_CLEAR
+        else:
+            status = PARETO_WITHIN_CI
+        rows.append({"paper_label": labels[i], "cost": cost[i], "value": value[i], "ci": ci[i],
+                     "status": status, "clearly_dominated_by": labels[dominator] if dominator is not None else ""})
+    return pd.DataFrame(rows)
+
+
+# ---------------------------------------------------------------------------
+# Analisi di potenza: quante domande servono per separare due metodi.
+#
+# Aggiunto il 13/10/2026. Per ogni cella si stima, con il bootstrap appaiato
+# sulle domande, la deviazione standard della differenza di PRR fra coppie dei
+# metodi migliori (mediana sulle coppie). Quella deviazione cala come 1/sqrt(n),
+# quindi il numero di domande necessario a riconoscere una differenza delta con
+# potenza 1-beta, a livello alpha bilaterale, e'
+#     n_necessario = n * ((z_{1-alpha/2} + z_{1-beta}) * sd / delta)^2.
+# E' una stima per un singolo confronto: con la correzione di Bonferroni sui
+# confronti multipli servono piu' domande.
+# ---------------------------------------------------------------------------
+
+def power_analysis(per, deltas=(0.03, 0.05), top_k=5, n_resamples=200, alpha=0.05, power=0.8,
+                   max_rejection=0.5, seed=3407):
+    from scipy.stats import norm
     meta = {"model", "dataset", "instance_index", "quality", "greedy_text"}
     methods = [c for c in per.columns if c not in meta]
-    rows = []
-    bases = sorted({m[:-len(s)] for m in per["model"].unique() for s in QUANT_SUFFIXES if m.endswith(s)})
+    z = norm.ppf(1 - alpha / 2) + norm.ppf(power)
     rng = np.random.default_rng(seed)
-    for base in bases:
-        lab_q, lab_f = base + QUANT_SUFFIXES[0], base + QUANT_SUFFIXES[1]
-        for ds in sorted(per["dataset"].unique()):
-            cq = per[(per["model"] == lab_q) & (per["dataset"] == ds)]
-            cf = per[(per["model"] == lab_f) & (per["dataset"] == ds)]
-            if cq.empty or cf.empty:
-                continue
-            common = np.intersect1d(cq["instance_index"], cf["instance_index"])
-            cq = cq.set_index("instance_index").loc[common]
-            cf = cf.set_index("instance_index").loc[common]
-            qq, qf = cq["quality"].to_numpy(float), cf["quality"].to_numpy(float)
-            n = len(common)
-            idx = [rng.integers(0, n, size=n) for _ in range(n_resamples)]
-            usable = [m for m in methods if cq[m].notna().any() and cf[m].notna().any()]
-            a_bonf = alpha / max(len(usable), 1)
-            for m in usable:
-                uq, uf = cq[m].to_numpy(float), cf[m].to_numpy(float)
-                pq, pf = prr_normalized(uq, qq, max_rejection), prr_normalized(uf, qf, max_rejection)
-                diffs = np.array([prr_normalized(uf[i], qf[i], max_rejection)
-                                  - prr_normalized(uq[i], qq[i], max_rejection) for i in idx])
-                diffs = diffs[np.isfinite(diffs)]
-                if len(diffs) < n_resamples // 2:
+    rows = []
+    for (model, ds), cell in per.groupby(["model", "dataset"]):
+        q = cell["quality"].to_numpy(float)
+        n = len(q)
+        scores = {m: cell[m].to_numpy(float) for m in methods if cell[m].notna().any()}
+        prr = {m: prr_normalized(u, q, max_rejection) for m, u in scores.items()}
+        ranked = [m for m, v in sorted(prr.items(), key=lambda kv: -np.nan_to_num(kv[1], nan=-9))]
+        idx = [rng.integers(0, n, size=n) for _ in range(n_resamples)]
+        boot, top, sds = {}, [], []
+        # Si scorrono i metodi dal migliore finche' non se ne hanno top_k che
+        # danno classifiche DIVERSE: due metodi che ordinano le risposte allo
+        # stesso modo (per esempio MSP e Perplexity sulle risposte di una sola
+        # lettera) hanno differenza sempre nulla e farebbero credere che basti
+        # una domanda per separarli.
+        for m in ranked:
+            if len(top) == top_k:
+                break
+            b = np.array([prr_normalized(scores[m][i], q[i], max_rejection) for i in idx])
+            nuovi = []
+            for other in top:
+                d = b - boot[other]
+                d = d[np.isfinite(d)]
+                if len(d) <= n_resamples // 2:
                     continue
-                lo, hi = np.percentile(diffs, [100 * alpha / 2, 100 * (1 - alpha / 2)])
-                lo_b, hi_b = np.percentile(diffs, [100 * a_bonf / 2, 100 * (1 - a_bonf / 2)])
-                rows.append({
-                    "model": base, "dataset": ds, "method": m, "n_instances": n,
-                    "prr_4bit": pq, "prr_bf16": pf, "diff_bf16_minus_4bit": pf - pq,
-                    "diff_ci_low": lo, "diff_ci_high": hi,
-                    "diff_ci_low_bonferroni": lo_b, "diff_ci_high_bonferroni": hi_b,
-                    "significant_bonferroni": bool(lo_b > 0 or hi_b < 0),
-                    "acc_4bit": float(np.nanmean(qq)), "acc_bf16": float(np.nanmean(qf)),
-                })
+                sd = np.std(d, ddof=1)
+                if sd < 1e-4:
+                    break          # stessa classifica di un metodo gia' preso: si scarta
+                nuovi.append(sd)
+            else:
+                boot[m] = b
+                top.append(m)
+                sds.extend(nuovi)
+        if not sds:
+            continue
+        sd = float(np.median(sds))
+        row = {"model": model, "dataset": ds, "n_instances": n, "sd_paired_difference": sd,
+               "methods_used": ", ".join(top)}
+        for delta in deltas:
+            row[f"n_needed_delta_{delta:g}"] = int(np.ceil(n * (z * sd / delta) ** 2))
+        rows.append(row)
     return pd.DataFrame(rows)

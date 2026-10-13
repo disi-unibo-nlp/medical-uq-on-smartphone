@@ -153,19 +153,36 @@ CATALOG = [
     {
         "file": "fig_prr_vs_scale_by_family.png",
         "section": "scale",
-        "title": "Reliability of each family of UQ methods across model scale",
+        "title": "Reliability of each family of UQ methods, model by model",
         "caption": ("Mean PRR of each family of UQ methods (information-based, sample diversity, "
-                    "reflexive, ...) as a function of model size, averaged over the methods of the "
-                    "family and over the selective QA datasets."),
-        "reading": (PRR_RANGE + " x axis: parameters in billions (log scale). Vertical bars show the "
-                    "standard deviation across the methods of the family and the datasets (and, at 4B, "
-                    "across Gemma3 and MedGemma, which share the same point), not a confidence "
-                    "interval. Points are not "
-                    "connected because the models belong to different families (LFM2, Gemma, Mistral). "
-                    "This figure answers whether the level of reliability holds at smaller scale; the "
-                    "rank-transfer figure answers whether the ordering holds."),
+                    "reflexive) for each model, ordered by number of parameters. Each method is first "
+                    "averaged over the selective QA datasets; the point is the mean over the methods of the "
+                    "family."),
+        "reading": (PRR_RANGE + " Vertical bars show the standard deviation across the methods of the "
+                    "family, not a confidence interval: a long bar means that the family contains both good "
+                    "and poor methods. Gemma3 and MedGemma have the same size but are shown separately. "
+                    "Points are not connected because the models belong to different families (LFM2, Gemma, "
+                    "Mistral). This figure answers whether the level of reliability holds at smaller scale; "
+                    "the rank-transfer figure answers whether the ordering holds."),
         "function": "fig_prr_vs_scale_by_family",
         "data": ["results_paper_mapped.csv"],
+    },
+    {
+        "file": "fig_tabella_potenza.png",
+        "section": "scale",
+        "title": "Power analysis: questions needed to separate two of the best methods",
+        "caption": ("For each model and dataset: number of questions used, standard deviation of the paired "
+                    "difference in PRR between two of the best UQ methods (paired bootstrap, median over the "
+                    "pairs of the five best methods that produce different rankings), and number of questions "
+                    "needed to detect a difference of 0.03 or 0.05 in PRR with 80% power at the 5% level."),
+        "reading": ("The standard deviation of a difference decreases as one over the square root of the number "
+                    "of questions, so the needed number grows with the square of the ratio between that "
+                    "deviation and the difference to detect. Green: the current number of questions is enough; "
+                    "red: it is not. The estimate is for a single comparison: with a correction for multiple "
+                    "comparisons more questions are needed. Cells needing only a few dozen questions are those "
+                    "in which the best methods produce almost identical rankings."),
+        "function": "table_power",
+        "data": ["per_instance_scores.csv", "results_severity_grid_per_instance.csv", "power_analysis.csv"],
     },
     # ------------------------------------------------------------ quantizzazione
     {
@@ -244,6 +261,22 @@ CATALOG = [
         "function": "table_silent_failure",
         "data": ["results_severity_grid_instance_stats.csv"],
     },
+    {
+        "file": "fig_medgemma_vs_gemma3.png",
+        "section": "clinical",
+        "title": "Does medical training improve uncertainty estimates? MedGemma versus Gemma3",
+        "caption": ("For each UQ method and dataset, general and clinical, the difference between the PRR of "
+                    "MedGemma-4B-it and that of Gemma3-4B-it, computed on the same questions, with a paired "
+                    "bootstrap interval at the Bonferroni-corrected level over the methods of the dataset. The "
+                    "two models share architecture and size, MedGemma being Gemma3 with additional medical "
+                    "training. Panel titles report the accuracy of the two models."),
+        "reading": ("x axis: PRR(MedGemma) - PRR(Gemma3); positive values mean that the method is more reliable "
+                    "on MedGemma. Red points are differences whose interval excludes zero. A different PRR can "
+                    "also come from different answers, so each panel should be read together with the accuracy "
+                    "of the two models reported in its title."),
+        "function": "fig_medgemma_vs_gemma3",
+        "data": ["per_instance_scores.csv", "results_severity_grid_per_instance.csv", "medgemma_vs_gemma3.csv"],
+    },
     # -------------------------------------------------------------- verbalized
     {
         "file": "fig_verbalized_accuracy_cost.png",
@@ -308,6 +341,23 @@ CATALOG = [
         "function": "_tabella_da_csv",
         "data": ["parse_failure_rate_linguistic.csv"],
     },
+    {
+        "file": "fig_tabella_verbalized_sensitivity.png",
+        "section": "verbalized",
+        "title": "Sensitivity of the verbalized PRR to the handling of anomalous confidences",
+        "caption": ("For each verbalized method, model and dataset: fraction of answers whose confidence "
+                    "cannot be extracted, fraction of confidences written as a percentage instead of a number "
+                    "between 0 and 1, and the PRR computed under three conventions: as reported (unparseable "
+                    "= maximum confidence, as in LM-Polygraph; percentages read as they are), with unparseable "
+                    "confidences counted as minimum confidence, and with percentages rescaled to [0, 1]."),
+        "reading": (PRR_RANGE + " If the three PRR values of a row are close, the result does not depend on "
+                    "the convention; if they differ, the PRR of that cell mostly reflects whether the model "
+                    "follows the requested format. Unparseable confidences tend to accompany wrong answers, so "
+                    "counting them as minimum confidence usually raises the PRR."),
+        "function": "table_verbalized_sensitivity",
+        "data": ["results_verbalized_numeric_per_instance.csv", "results_verbalized_linguistic_per_instance.csv",
+                 "verbalized_sensitivity.csv"],
+    },
     # ------------------------------------------------------------------- costi
     {
         "file": "fig_phase_timings.png",
@@ -358,7 +408,10 @@ CATALOG = [
                     "which expensive components it requires (K sampled answers, NLI model, cross-encoder, "
                     "extra forward passes of the language model)."),
         "reading": ("Sorted by full cost, most expensive first. The full cost is the one relevant for a "
-                    "phone; the marginal cost is relevant when many methods are computed together."),
+                    "phone; the marginal cost is relevant when many methods are computed together. The full "
+                    "cost of TokenSAR is an upper bound: in LM-Polygraph the cross-encoder computation it "
+                    "relies on is shared with the sampled answers, so TokenSAR is charged for sampling as "
+                    "well, although a dedicated implementation would only need the greedy answer."),
         "function": "table_costi",
         "data": ["estimator_timings.csv"],
     },
@@ -371,12 +424,13 @@ CATALOG = [
                     "intervals. Red points form the Pareto frontier: no other method is both cheaper "
                     "and more reliable."),
         "reading": ("x axis in seconds per question, log scale; y axis is the PRR (" + PRR_RANGE + ") "
-                    "Grey points are dominated: there is a method that is cheaper and better. For a "
-                    "given computational budget, the frontier gives the best reliability achievable and "
-                    "the method that achieves it. Where intervals overlap widely the order along the "
-                    "frontier is only indicative."),
+                    "Red points form the Pareto frontier computed on the point estimates. Orange points are "
+                    "dominated only within the uncertainty: a cheaper method has a higher PRR, but their "
+                    "95% intervals overlap, so the two cannot be told apart. Grey points are clearly "
+                    "dominated: a method that costs no more has its whole interval above theirs. The status "
+                    "of every method, and the method that clearly dominates it, is in pareto_status.csv."),
         "function": "fig_pareto",
-        "data": ["estimator_timings.csv", "results_paper_mapped.csv"],
+        "data": ["estimator_timings.csv", "results_paper_mapped.csv", "pareto_status.csv"],
     },
     # ----------------------------------------------------------------- replica
     {

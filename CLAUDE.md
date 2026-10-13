@@ -227,6 +227,11 @@ Ognuno è coperto da un test (indicato fra parentesi).
   della replica black-box rifatto per le 3 perse. Tutto con `--force_resume`, perché la modifica non tocca
   le altre celle. Catena: J1 CoQA/TriviaQA/MMLU (Gemma e Mistral MMLU) → J2 GSM8k → J3 griglia clinica →
   J4 verbalized (Gemma e Mistral MMLU, la cui cella verbalized era stata tolta insieme alla principale).
+- **BB P(True) degenere (trovato il 13/10):** nella pipeline principale ha un solo valore per Gemma3 e
+  MedGemma, al massimo 2 per Mistral e 1–4 per LFM2-350M (dovrebbe averne fino a 11). Solo LFM2-1.2B si
+  comporta come dovrebbe. Causa probabile: il prompt grezzo di lm-polygraph avvolge un input già
+  formattato con il chat template, e il primo token generato non è "True". Nella replica il metodo
+  funziona. Correggerlo richiede di rifare BB P(True) per tutti i modelli: è da decidere alla call.
 - **Da discutere alla call:** intervallo del τ di Kendall (il bootstrap percentile è distorto verso il
   basso; il bias-corrected degenera; vedi la nota in `analysis_lib.kendall_tau_with_ci`). Poi posizione e
   budget della richiesta di confidenza nei verbalized (causa del crollo di LFM2), precisione degli LFM2 e
