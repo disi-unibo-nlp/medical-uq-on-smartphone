@@ -221,6 +221,16 @@ Ognuno è coperto da un test (indicato fra parentesi).
 - **Verbalized, LFM2:** chiedere la confidenza fa crollare le risposte (LFM2-350M su MMLU passa da 0.43 a
   0.07). Non è un bug di estrazione: il modello scrive "Confidence: 0.95" e una spiegazione, quasi mai
   la lettera. È un risultato da riportare.
+- **Rilancio del 13/10** (commit `8696c7a`; id dei job in `lanci_13_10.txt` sul nodo; backup in
+  `results_backup_13_10/` e `results_paper_replica_bb_backup_13_10/`): celle di Gemma3 e MedGemma rifatte
+  senza `<end_of_turn>`, Mistral su MMLU rifatto per recuperare le 19 domande perse, blocco 22 di MMLU
+  della replica black-box rifatto per le 3 perse. Tutto con `--force_resume`, perché la modifica non tocca
+  le altre celle. Catena: J1 CoQA/TriviaQA/MMLU (Gemma e Mistral MMLU) → J2 GSM8k → J3 griglia clinica →
+  J4 verbalized (Gemma e Mistral MMLU, la cui cella verbalized era stata tolta insieme alla principale).
+- **Da discutere alla call:** intervallo del τ di Kendall (il bootstrap percentile è distorto verso il
+  basso; il bias-corrected degenera; vedi la nota in `analysis_lib.kendall_tau_with_ci`). Poi posizione e
+  budget della richiesta di confidenza nei verbalized (causa del crollo di LFM2), precisione degli LFM2 e
+  numerosità.
 - **Non modificare** `main.py`, `dataset_prep.py`, `batched_sampling.py` o `analysis_lib.py` finché la catena
   non è finita: cambierebbe l'impronta e i job successivi rifiuterebbero la ripresa.
 - **A fine catena:** `bash sync_code_to_nodes.sh faretra` dal PC (al posto di `git pull`), che porta `figure_catalog.py`, aggiunto il 4/10 e non
