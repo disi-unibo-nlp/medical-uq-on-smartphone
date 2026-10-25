@@ -163,6 +163,12 @@ Ognuno è coperto da un test (indicato fra parentesi).
 20. **Out of memory sui 10 campioni:** prima la domanda veniva saltata (22 domande nella run di
     ottobre). Ora il campionatore in batch e BB P(True) (`PTrueEmpiricalChunked`) riprovano generando
     i campioni in gruppi più piccoli (`test_oom_and_markers` 2–3).
+21. **BB P(True) costante sui modelli chat** (25/10): la domanda di verifica di lm-polygraph avvolgeva
+    un prompt già formattato con il chat template. Ora `main.ptrue_prompt` la costruisce sul testo grezzo
+    della domanda (registrato da `format_chat_prompt` in `RAW_CONTENT_BY_PROMPT`) e applica il template
+    una volta sola, come fa la libreria con `instruct=True` nella replica. Anche la replica usa
+    `PTrueEmpiricalChunked`, per non perdere le domande in out of memory. Per i risultati già salvati:
+    `recompute_bb_ptrue.py` ricalcola solo quella colonna (`test_bb_ptrue`).
 
 ## Cluster
 

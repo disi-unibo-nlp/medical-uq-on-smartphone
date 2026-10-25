@@ -199,7 +199,13 @@ def estimators_from_spec(spec):
     configurazione: classe per nome, parametri dal campo cfg."""
     out = []
     for e in spec:
-        cls = getattr(LPE, e["name"])
+        # BUG CORRETTO il 25/10/2026 -- domande perse per memoria. BB P(True)
+        # della libreria genera i suoi 10 campioni in una sola chiamata, e con
+        # Mistral bf16 sulle domande piu' lunghe di MMLU va in out of memory (3
+        # domande perse nella replica black-box). PTrueEmpiricalChunked e' lo
+        # stesso stimatore (stesso prompt, stesso nome nei risultati) che in caso
+        # di out of memory genera i campioni in gruppi piu' piccoli.
+        cls = M.PTrueEmpiricalChunked if e["name"] == "PTrueEmpirical" else getattr(LPE, e["name"])
         out.append(cls(**(e.get("cfg") or {})))
     return out
 

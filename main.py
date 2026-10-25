@@ -224,6 +224,7 @@ def log_gpu_mem(tag):
 # benchmark e sulla produzione delle figure.
 from dataset_prep import (
     DATASETS,
+    RAW_CONTENT_BY_PROMPT,
     SEVERITY_DATASETS,
     LINGUISTIC_EXPRESSIONS,
     VERBALIZED_CONFIDENCE_REGEX,
@@ -708,14 +709,34 @@ class PTrueEmpiricalChunked(PTrueEmpirical):
         model = stats["model"]
         ues = []
         for prompt, guess in zip(prompts, guesses):
-            text = (f"Question:\n\n{prompt}\n\nProposed Answer: {guess}\n\nIs the proposed answer:"
-                    f"\n\tTrue or\n\tFalse?\nThe proposed answer is: ")
+            text = ptrue_prompt(prompt, guess, getattr(model, "tokenizer", None))
             out = generate_in_groups(
                 lambda n: model.generate_texts([text], min_new_tokens=1, max_new_tokens=1,
                                                num_return_sequences=n, do_sample=True),
                 self.num_samples)
             ues.append(1 - np.mean([1 if "True" in t else 0 for t in out]))
         return np.array(ues)
+
+
+def ptrue_prompt(prompt, guess, tokenizer):
+    """Prompt di BB P(True): quello di lm-polygraph (PTrueEmpirical), posto al
+    modello nello stesso formato della domanda.
+
+    BUG CORRETTO il 25/10/2026 -- BB P(True) costante sui modelli chat. Nella
+    pipeline principale il chat template lo applichiamo noi alla domanda
+    (format_chat_prompt, instruct=False), mentre lm-polygraph costruisce il prompt
+    di verifica come testo grezzo attorno all'input: per Gemma3, MedGemma, Mistral
+    e LFM2-350M ne usciva una domanda fuori formato, il primo token generato non
+    era quasi mai "True" e il punteggio era lo stesso per tutte le risposte (1-4
+    valori distinti su 11 possibili). Nella replica, dove la libreria applica il
+    template a tutto (instruct=True), il metodo funzionava. Qui si fa lo stesso:
+    il prompt di verifica viene costruito attorno al testo grezzo della domanda e
+    poi formattato con il chat template. Per un prompt non formattato da noi
+    (replica, modelli senza template) resta quello della libreria."""
+    raw = RAW_CONTENT_BY_PROMPT.get(prompt)
+    body = (f"Question:\n\n{raw if raw is not None else prompt}\n\nProposed Answer: {guess}\n\n"
+            f"Is the proposed answer:\n\tTrue or\n\tFalse?\nThe proposed answer is: ")
+    return format_chat_prompt(tokenizer, body) if raw is not None else body
 
 
 def generate_in_groups(generate, n_total):

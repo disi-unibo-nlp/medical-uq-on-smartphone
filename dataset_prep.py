@@ -790,6 +790,13 @@ def tokenizer_adds_bos(tokenizer):
     return len(ids) > 0 and ids[0] == bos_id
 
 
+# Testo grezzo da cui e' stato costruito ogni prompt con chat template (vedi
+# format_chat_prompt). Serve a BB P(True) (main.ptrue_prompt), che deve porre la
+# sua domanda di verifica attorno al testo della domanda, non attorno a un
+# prompt gia' formattato come turno di conversazione.
+RAW_CONTENT_BY_PROMPT = {}
+
+
 def format_chat_prompt(tokenizer, content):
     """Prompt con il chat template del modello (tutti i modelli attuali sono
     instruction-tuned).
@@ -807,6 +814,7 @@ def format_chat_prompt(tokenizer, content):
     bos = getattr(tokenizer, "bos_token", None)
     if bos and text.startswith(bos) and tokenizer_adds_bos(tokenizer):
         text = text[len(bos):]
+    RAW_CONTENT_BY_PROMPT[text] = content
     return text
 
 
