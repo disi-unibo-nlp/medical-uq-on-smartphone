@@ -168,7 +168,12 @@ Ognuno è coperto da un test (indicato fra parentesi).
     della domanda (registrato da `format_chat_prompt` in `RAW_CONTENT_BY_PROMPT`) e applica il template
     una volta sola, come fa la libreria con `instruct=True` nella replica. Anche la replica usa
     `PTrueEmpiricalChunked`, per non perdere le domande in out of memory. Per i risultati già salvati:
-    `recompute_bb_ptrue.py` ricalcola solo quella colonna (`test_bb_ptrue`).
+    `recompute_ptrue.py --method bb` ricalcola solo quella colonna (`test_ptrue`).
+22. **P(True) white-box fuori formato sui modelli chat** (27/10): stesso difetto del punto 21, nel
+    `PromptCalculator` di lm-polygraph. Non dava un valore costante, quindi non era saltato all'occhio,
+    ma i PRR sui modelli chat erano deboli o negativi. Ora la pipeline usa `ptrue_chat.ChatPromptCalculator`,
+    che sugli input non formattati da noi dà esattamente i valori della libreria. Per i risultati già
+    salvati: `recompute_ptrue.py --method wb` (`test_ptrue`).
 
 ## Cluster
 
