@@ -493,7 +493,6 @@ PHASE_OF_CALCULATOR = {
     "GreedyCrossEncoderSimilarityMatrixCalculator": "cross_encoder_greedy",  # non usato dai metodi della pipeline
     "GreedyLMProbsCalculator": "forward_senza_contesto",    # PMI, CPMI
     "PromptCalculator": "forward_ptrue",                    # P(True)
-    "ChatPromptCalculator": "forward_ptrue",                # P(True) nel formato chat (ptrue_chat.py)
     "EntropyCalculator": "aritmetica",
     "RawInputCalculator": "aritmetica",
     "InitialStateCalculator": "aritmetica",
@@ -554,21 +553,6 @@ def default_stat_calculators(cache_dir, deberta_batch_size=None):
         blackbox_supports_logprobs=False,
         deberta_batch_size=deberta_batch_size or DEBERTA_BATCH_SIZE_DEFAULT,
     )
-    # P(True) white-box con la domanda di verifica nel formato chat (BUG
-    # CORRETTO il 27/10/2026, vedi ptrue_chat.py). Per gli input non formattati
-    # da noi il prompt resta identico a quello della libreria.
-    from omegaconf import OmegaConf
-    from lm_polygraph.utils.factory_stat_calculator import StatCalculatorContainer
-    from ptrue_chat import ChatPromptCalculator
-    containers = [StatCalculatorContainer(
-                      name="ChatPromptCalculator",
-                      obj=ChatPromptCalculator,
-                      builder="ptrue_chat",
-                      cfg=OmegaConf.create({"obj": "ChatPromptCalculator"}),
-                      dependencies=ChatPromptCalculator.meta_info()[1],
-                      stats=ChatPromptCalculator.meta_info()[0],
-                  ) if c.name == "PromptCalculator" else c
-                  for c in containers]
     if SAMPLER == "batched":
         from omegaconf import OmegaConf
         from lm_polygraph.utils.factory_stat_calculator import StatCalculatorContainer

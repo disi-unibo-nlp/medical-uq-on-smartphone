@@ -1,23 +1,29 @@
-"""Ricalcola SOLO un metodo P(True) sui file per domanda gia' salvati, con la
-domanda di verifica nel formato chat del modello:
-    --method bb   BB P(True), colonna PTrueEmpirical (vedi main.ptrue_prompt)
-    --method wb   P(True),    colonna PTrue          (vedi ptrue_chat.py)
+"""Ricalcola SOLO BB P(True) (colonna PTrueEmpirical) sui file per domanda gia'
+salvati, con la domanda di verifica nel formato chat del modello (vedi
+main.ptrue_prompt):
+    --method bb   BB P(True), colonna PTrueEmpirical
 
-Perche' esiste: fino al 25/10/2026 (BB P(True)) e al 27/10/2026 (P(True)) i due
-metodi ponevano la loro domanda di verifica fuori dal chat template. BB P(True)
-dava quasi lo stesso punteggio a tutte le risposte, P(True) PRR deboli o
-negativi. Entrambi usano solo il testo della domanda e la risposta greedy (gia'
-salvata in greedy_text): BB P(True) genera 10 campioni di un token, P(True) fa
-un solo forward. Si possono ricalcolare senza rifare le generazioni e senza
-toccare gli altri metodi, in poche ore invece che in giorni.
+Perche' esiste: fino al 25/10/2026 BB P(True) poneva la sua domanda di verifica
+fuori dal chat template, e per Gemma3, MedGemma, Mistral e LFM2-350M dava quasi
+lo stesso punteggio a tutte le risposte. Lo stimatore usa solo il testo della
+domanda, la risposta greedy (gia' salvata in greedy_text) e 10 campioni di un
+token: si puo' ricalcolare senza rifare le generazioni e senza toccare gli altri
+metodi, in poche ore invece che in giorni.
+
+P(True) white-box NON si ricalcola: la stessa correzione e' stata provata il
+27/10/2026 e peggiorava il metodo. Il suo prompt chiede di scegliere fra
+"(A) True" e "(B) False", e nel formato chat i modelli cominciano la risposta
+con "(" o "(A": la probabilita' del token "True" misurata dalla libreria
+crollava (Mistral su TriviaQA: PRR da 0.22 a -0.09). E' un limite del metodo
+sui modelli chat, dichiarato nella tesi, non un errore correggibile qui.
 
 Per ogni sezione (pipeline principale, griglia clinica, confronto
 quantizzazione), modello e dataset: ricostruisce le domande con gli stessi
 loader e lo stesso seed della run, rigenera i prompt con il chat template
 (format_chat_prompt), calcola il metodo e sostituisce la colonna. Ogni cella
-viene salvata appena finita in <results_dir>/<bb|wb>_ptrue/, cosi' un job
+viene salvata appena finita in <results_dir>/bb_ptrue/, cosi' un job
 interrotto riparte dalle celle mancanti. Il file per domanda originale viene
-copiato una volta in <file>.prima_<bb|wb>_ptrue.
+copiato una volta in <file>.prima_bb_ptrue.
 
 Dopo, per riallineare statistiche, confronti e figure:
     python3.11 recompute_stats.py <results_dir>
@@ -26,7 +32,7 @@ Dopo, per riallineare statistiche, confronti e figure:
     python3.11 make_figures.py <results_dir>
 
 Uso (nel container, con GPU):
-    python3.11 recompute_ptrue.py /workspace/results --method wb
+    python3.11 recompute_ptrue.py /workspace/results --method bb
     python3.11 recompute_ptrue.py /workspace/results --method bb --sections main --models Gemma3-4B-it
 """
 import argparse
@@ -41,7 +47,7 @@ import torch
 import main as M
 from dataset_prep import DATASETS, SEVERITY_DATASETS, format_chat_prompt
 
-METHODS = {"bb": "PTrueEmpirical", "wb": "PTrue"}
+METHODS = {"bb": "PTrueEmpirical"}
 SECTIONS = {
     "main": ("per_instance_scores.csv", DATASETS),
     "severity": ("results_severity_grid_per_instance.csv", SEVERITY_DATASETS),
@@ -75,19 +81,8 @@ def bb_ptrue_scores(model, prompts, guesses, seed):
     return np.asarray(out, float)
 
 
-def wb_ptrue_scores(model, prompts, guesses, seed=None):
-    """Una domanda alla volta, come nella pipeline (batch di generazione 1):
-    stesso calcolatore e stesso stimatore usati da UEManager."""
-    from ptrue_chat import ChatPromptCalculator
-    calc, est = ChatPromptCalculator(), M.PTrue()
-    out = []
-    for p, g in zip(prompts, guesses):
-        stats = calc({"input_texts": [p], "greedy_texts": [g]}, [p], model)
-        out.extend(est(stats))
-    return np.asarray(out, float)
 
-
-SCORERS = {"bb": bb_ptrue_scores, "wb": wb_ptrue_scores}
+SCORERS = {"bb": bb_ptrue_scores}
 
 
 def main():

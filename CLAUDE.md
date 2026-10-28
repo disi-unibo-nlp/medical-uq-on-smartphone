@@ -169,11 +169,12 @@ Ognuno è coperto da un test (indicato fra parentesi).
     una volta sola, come fa la libreria con `instruct=True` nella replica. Anche la replica usa
     `PTrueEmpiricalChunked`, per non perdere le domande in out of memory. Per i risultati già salvati:
     `recompute_ptrue.py --method bb` ricalcola solo quella colonna (`test_ptrue`).
-22. **P(True) white-box fuori formato sui modelli chat** (27/10): stesso difetto del punto 21, nel
-    `PromptCalculator` di lm-polygraph. Non dava un valore costante, quindi non era saltato all'occhio,
-    ma i PRR sui modelli chat erano deboli o negativi. Ora la pipeline usa `ptrue_chat.ChatPromptCalculator`,
-    che sugli input non formattati da noi dà esattamente i valori della libreria. Per i risultati già
-    salvati: `recompute_ptrue.py --method wb` (`test_ptrue`).
+22. **P(True) white-box sui modelli chat: limite, non bug** (28/10). La correzione del punto 21 applicata a
+    P(True) (provata il 27/10) lo peggiorava: il prompt di lm-polygraph chiede di scegliere fra "(A) True" e
+    "(B) False", e nel formato chat i modelli cominciano con "(" o "(A", quindi la probabilità del token
+    "True" crolla (Mistral su TriviaQA: PRR da 0.22 a -0.09). Nel formato attuale il primo token è quasi
+    sempre un a capo. P(True) resta quello della libreria e va dichiarato nella tesi come metodo pensato per
+    modelli base (nella replica, con il modello base, coincide con il paper). Non reintrodurre la correzione.
 
 ## Cluster
 
