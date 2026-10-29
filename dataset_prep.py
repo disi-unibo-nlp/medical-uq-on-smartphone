@@ -868,7 +868,12 @@ DATASETS = {
     },
     "TriviaQA": {
         "loader": prepare_triviaqa,
-        "n_test": 1000,
+        # 2000 dal 29/10/2026 (erano 1000), come Vashurin et al.: l'analisi di
+        # potenza sui dati per domanda mostra che con 1000 il confronto fra i
+        # metodi migliori non raggiunge la soglia di 0.05 per meta' dei modelli.
+        # Le prime 1000 sono le stesse di prima (shuffle col seed, poi i primi
+        # n), quindi i blocchi gia' calcolati restano validi.
+        "n_test": 2000,
         "max_new_tokens": 20,
         "plain_suffix": "",
         "stop_strings": STOP_FIRST_NEWLINE,
@@ -878,7 +883,9 @@ DATASETS = {
     },
     "MMLU": {
         "loader": prepare_mmlu,
-        "n_test": 1000,
+        # 2000 dal 29/10/2026 (erano 1000), stesso motivo di TriviaQA. Con il
+        # campionamento a turno per subject le prime 1000 restano le stesse.
+        "n_test": 2000,
         # Il protocollo ufficiale usa 3 token. Con tre token un modello che
         # premette anche una sola parola ("The", "Answer:") esaurisce il budget
         # prima di arrivare alla lettera, e la risposta risulta non estraibile
