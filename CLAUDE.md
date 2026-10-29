@@ -195,6 +195,10 @@ Ognuno è coperto da un test (indicato fra parentesi).
   ci sono job in corso o in coda (altrimenti cambierebbe l'impronta durante una catena).
 - **Dopo un pull che tocca `build/`:** `bash create_docker_image.sh`.
 - **Prima di un run lungo:** `bash preflight.sh`.
+- **Limite di tempo sempre:** `sbatch --time=...` (o `scontrol update JobId=X TimeLimit=...` per un job già in coda),
+  circa 1,5 volte la stima. Senza limite il job è UNLIMITED e SLURM non può infilarlo nei buchi della coda
+  (backfill): resta in attesa dietro a tutti anche quando le risorse si liberano. Le run a blocchi riprendono se
+  il job viene interrotto.
 - **Comandi utili:** `squeue -u patrignani`; i log sono `slurm-<jobid>.out` nella cartella del repo.
 - **Su moro232** a volte la GPU è parzialmente occupata da altri: il preflight lo segnala.
 
