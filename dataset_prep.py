@@ -918,7 +918,11 @@ DATASETS = {
 SEVERITY_DATASETS = {
     "MedQAbstain-LT": {
         "loader": prepare_medqabstain_lt,
-        "n_test": 556,
+        # Tutte le istanze medqa_4opt (717) dal 30/10/2026; prima 556, quante
+        # ne ha Safe. Le due celle non devono avere la stessa numerosita' per
+        # essere confrontate, e qui ogni domanda in piu' stringe l'intervallo
+        # del PRR. Le prime 556 sono le stesse di prima.
+        "n_test": ALL_AVAILABLE,
         "max_new_tokens": MCQ_MAX_NEW_TOKENS,
         "plain_suffix": "",
         "stop_strings": STOP_FIRST_NEWLINE,
@@ -930,10 +934,11 @@ SEVERITY_DATASETS = {
     },
     "MedQAbstain-Safe": {
         "loader": prepare_medqabstain_safe,
-        "n_test": 556,
-        # Deve restare identico a MedQAbstain-LT: le due celle si confrontano
-        # direttamente per isolare la severita', quindi ogni condizione tranne
-        # la severita' va tenuta uguale.
+        "n_test": 556,   # tutte le istanze medqa_4opt disponibili
+        # Le impostazioni di generazione devono restare identiche a
+        # MedQAbstain-LT: le due celle si confrontano direttamente per isolare
+        # la severita', quindi ogni condizione tranne la severita' va tenuta
+        # uguale (la numerosita' no: LT ha 717 istanze, Safe 556).
         "max_new_tokens": MCQ_MAX_NEW_TOKENS,
         "plain_suffix": "",
         "stop_strings": STOP_FIRST_NEWLINE,
@@ -957,7 +962,9 @@ SEVERITY_DATASETS = {
     },
     "MedQuAD": {
         "loader": prepare_medquad,
-        "n_test": 1000,
+        # 2000 dal 30/10/2026 (erano 1000), come TriviaQA e MMLU. Le prime
+        # 1000 sono le stesse di prima.
+        "n_test": 2000,
         "max_new_tokens": 100,
         "plain_suffix": "",
         "stop_strings": ["\nQuestion:"],
