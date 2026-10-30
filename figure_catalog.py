@@ -284,13 +284,14 @@ CATALOG = [
         "title": "The hidden cost of verbalized methods: asking for a confidence changes the answer",
         "caption": ("Answer quality of each model-dataset cell with the normal prompt (blue) and with "
                     "a prompt that also asks the model to state its confidence, as a number (orange) or "
-                    "in words (purple). The segment joins the normal value to the worst of the two."),
+                    "in words (purple), computed on the questions answered in both settings (n next to "
+                    "each cell). The segment joins the normal value to the worst of the two."),
         "reading": ("x axis from 0 to 1, higher is better. A long red segment means that asking for a "
                     "confidence makes the answers markedly worse: the PRR of verbalized methods is then "
                     "computed on a different, worse set of answers than the other methods."),
         "function": "fig_verbalized_accuracy_cost",
-        "data": ["accuracy_table.csv", "accuracy_table_verbalized_numeric.csv",
-                 "accuracy_table_verbalized_linguistic.csv"],
+        "data": ["per_instance_scores.csv", "results_verbalized_numeric_per_instance.csv",
+                 "results_verbalized_linguistic_per_instance.csv"],
     },
     {
         "file": "fig_verbalized_numeric.png",

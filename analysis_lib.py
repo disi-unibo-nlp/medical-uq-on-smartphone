@@ -747,6 +747,35 @@ def quant_paired_differences(per, max_rejection=0.5, n_resamples=500, seed=3407,
 
 
 # ---------------------------------------------------------------------------
+# Verbalized: qualita' delle risposte con e senza richiesta di confidenza,
+# sulle STESSE domande.
+#
+# BUG CORRETTO il 30/10/2026. fig_verbalized_accuracy_cost confrontava le
+# qualita' medie di accuracy_table.csv e accuracy_table_verbalized_*.csv, cioe'
+# medie su tutte le domande di ciascuna sezione. Dal 30/10 TriviaQA e MMLU della
+# pipeline principale hanno 2000 domande, la sezione verbalized ne ha ancora
+# 1000: le due medie erano calcolate su insiemi diversi. Ora si tengono solo le
+# domande presenti in entrambe (stesso modello, dataset e instance_index).
+# ---------------------------------------------------------------------------
+
+def matched_quality(base_per, verb_per):
+    """Per ogni modello e dataset presenti in entrambi i file per istanza:
+    qualita' media con il prompt normale (`base_per`) e con la richiesta di
+    confidenza (`verb_per`), calcolata solo sulle domande comuni."""
+    keys = ["model", "dataset", "instance_index"]
+    a = base_per[keys + ["quality"]].drop_duplicates(keys)
+    b = verb_per[keys + ["quality"]].drop_duplicates(keys)
+    m = a.merge(b, on=keys, suffixes=("_base", "_verb"))
+    if m.empty:
+        return pd.DataFrame(columns=["model", "dataset", "n_common", "quality_base", "quality_verb"])
+    out = m.groupby(["model", "dataset"]).agg(
+        n_common=("instance_index", "size"),
+        quality_base=("quality_base", "mean"),
+        quality_verb=("quality_verb", "mean")).reset_index()
+    return out
+
+
+# ---------------------------------------------------------------------------
 # Verbalized: sensibilita' del PRR alle convenzioni sulle confidenze anomale.
 #
 # Aggiunto il 13/10/2026. Due casi in cui il PRR dei metodi verbalized dipende

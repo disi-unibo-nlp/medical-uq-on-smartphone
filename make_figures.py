@@ -38,6 +38,7 @@ from analysis_lib import (
     find_main_py,
     labels_for_figure,
     load_paper_methods,
+    matched_quality,
     severity_matched,
 )
 
@@ -370,33 +371,36 @@ def fig_verbalized_accuracy_cost(results_dir):
     diverso da quello degli altri metodi, quindi le loro barre non sono
     confrontabili una a una con le altre.
     """
-    base_path = os.path.join(results_dir, "accuracy_table.csv")
+    # Le due qualita' si confrontano sulle stesse domande (vedi
+    # analysis_lib.matched_quality): le tabelle accuracy_table*.csv sono medie
+    # su tutte le domande di ogni sezione, e le sezioni possono averne un
+    # numero diverso.
+    base_path = os.path.join(results_dir, "per_instance_scores.csv")
     if not os.path.exists(base_path):
-        print("  accuracy_table.csv assente, salto la figura del costo verbalized.")
+        print("  per_instance_scores.csv assente, salto la figura del costo verbalized.")
         return
-    base = pd.read_csv(base_path).set_index("model")
+    base = pd.read_csv(base_path, usecols=["model", "dataset", "instance_index", "quality"])
 
-    varianti = {}
+    per_stile = {}
     for style in ("numeric", "linguistic"):
-        path = os.path.join(results_dir, f"accuracy_table_verbalized_{style}.csv")
+        path = os.path.join(results_dir, f"results_verbalized_{style}_per_instance.csv")
         if os.path.exists(path):
-            varianti[style] = pd.read_csv(path).set_index("model")
-    if not varianti:
-        print("  Nessuna tabella verbalized, salto la figura del costo.")
+            verb = pd.read_csv(path, usecols=["model", "dataset", "instance_index", "quality"])
+            per_stile[style] = matched_quality(base, verb).set_index(["model", "dataset"])
+    if not per_stile:
+        print("  Nessun file per istanza verbalized, salto la figura del costo.")
         return
 
+    celle = sorted(set().union(*[set(t.index) for t in per_stile.values()]))
     righe = []
-    for model_name in base.index:
-        for col in base.columns:
-            senza = base.loc[model_name, col]
-            if pd.isna(senza):
-                continue
-            con = {s: v.loc[model_name, col]
-                   for s, v in varianti.items()
-                   if model_name in v.index and col in v.columns and not pd.isna(v.loc[model_name, col])}
-            if con:
-                righe.append({"cella": f"{model_name}\n{col.split(' (')[0]}",
-                              "senza": senza, **{f"con_{k}": v for k, v in con.items()}})
+    for model_name, ds in celle:
+        con = {s: t.loc[(model_name, ds)] for s, t in per_stile.items() if (model_name, ds) in t.index}
+        # Le qualita' senza richiesta coincidono fra i due stili se le domande
+        # comuni sono le stesse; si prende quella dello stile con piu' domande.
+        rif = max(con.values(), key=lambda r: r["n_common"])
+        righe.append({"cella": f"{model_name}\n{ds} (n={int(rif['n_common'])})",
+                      "senza": rif["quality_base"],
+                      **{f"con_{s}": r["quality_verb"] for s, r in con.items()}})
     if not righe:
         print("  Nessuna cella confrontabile, salto la figura del costo verbalized.")
         return
