@@ -37,9 +37,8 @@ from lm_polygraph.generation_metrics.generation_metric import GenerationMetric
 # ricevono il prompt dentro il loro chat template.
 #
 # Dimensioni (il paper usa fino a 2000 istanze per dataset, 100 per subject su
-# MMLU): CoQA tutte le 500 conversazioni del validation, TriviaQA e MMLU 1000,
-# GSM8k 500. GSM8k e' limitato per il tempo: le sue generazioni sono molto piu'
-# lunghe. L'esecuzione a blocchi con checkpoint (--chunk_size in main.py) rende
+# MMLU): CoQA tutte le 500 conversazioni del validation, TriviaQA e MMLU 2000,
+# GSM8k tutto il test set (1319). L'esecuzione a blocchi con checkpoint (--chunk_size in main.py) rende
 # sicure anche celle lunghe.
 #
 # Differenze dal protocollo del paper, da dichiarare in tesi:
@@ -899,7 +898,11 @@ DATASETS = {
     },
     "GSM8k": {
         "loader": prepare_gsm8k,
-        "n_test": 500,
+        # Tutto il test set (1319) dal 02/11/2026; erano 500. Come per TriviaQA
+        # e MMLU, l'analisi di potenza chiedeva piu' domande. Le prime 500 sono
+        # le stesse di prima (shuffle col seed, poi i primi n), quindi i blocchi
+        # gia' calcolati restano validi.
+        "n_test": ALL_AVAILABLE,
         "max_new_tokens": 256,
         "plain_suffix": "",
         # La configurazione ufficiale simple_instruct non ha stringhe di
