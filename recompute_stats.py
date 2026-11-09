@@ -34,17 +34,19 @@ CORRECTNESS_THRESHOLD = 0.5
 META = {"model", "dataset", "instance_index", "quality", "greedy_text"}
 ANCHOR = "Mistral-7B-it"
 
-# (file per-istanza, file statistiche, file mapped)
+# (file per-istanza, file statistiche, file mapped, tabella delle qualita' medie)
 SECTIONS = [
-    ("per_instance_scores.csv", "instance_level_stats.csv", "results_paper_mapped.csv"),
+    ("per_instance_scores.csv", "instance_level_stats.csv", "results_paper_mapped.csv",
+     "accuracy_table.csv"),
     ("results_severity_grid_per_instance.csv", "results_severity_grid_instance_stats.csv",
-     "results_severity_grid_mapped.csv"),
+     "results_severity_grid_mapped.csv", "accuracy_table_severity_grid.csv"),
     ("results_verbalized_numeric_per_instance.csv", "results_verbalized_numeric_instance_stats.csv",
-     "results_verbalized_numeric_mapped.csv"),
+     "results_verbalized_numeric_mapped.csv", "accuracy_table_verbalized_numeric.csv"),
     ("results_verbalized_linguistic_per_instance.csv",
-     "results_verbalized_linguistic_instance_stats.csv", "results_verbalized_linguistic_mapped.csv"),
+     "results_verbalized_linguistic_instance_stats.csv", "results_verbalized_linguistic_mapped.csv",
+     "accuracy_table_verbalized_linguistic.csv"),
     ("results_quant_comparison_per_instance.csv", "results_quant_comparison_instance_stats.csv",
-     "results_quant_comparison_mapped.csv"),
+     "results_quant_comparison_mapped.csv", "accuracy_table_quant_comparison.csv"),
 ]
 
 
@@ -114,6 +116,21 @@ def recompute_section(results_dir, per_file, stats_file, mapped_file, n_bootstra
     return stats, per
 
 
+def write_accuracy_table(results_dir, stats, filename):
+    """Stessa tabella di main.build_accuracy_table (modello x dataset, qualita'
+    media), riscritta qui perche' main.py importa torch. Va rigenerata insieme
+    alle statistiche: dopo un'unione di risultati (es. GSM8k a 1319 domande il
+    09/11) la tabella scritta da main.py descriverebbe ancora le domande vecchie."""
+    if stats is None or stats.empty:
+        return
+    table = stats.pivot_table(index="model", columns="dataset", values="mean_quality", aggfunc="first")
+    metrics = stats.groupby("dataset")["quality_metric"].first()
+    table.columns = [f"{c} ({metrics.get(c, '?')})" for c in table.columns]
+    backup(results_dir, filename)
+    table.to_csv(os.path.join(results_dir, filename))
+    print(f"Salvato: {filename}")
+
+
 def recompute_kendall(results_dir, stats, per, max_rejection, n_resamples):
     if stats is None or ANCHOR not in set(stats["model"]):
         print("Kendall tau: ancora assente, salto.")
@@ -164,12 +181,13 @@ def main():
         alias_rows = [(r.paper_label, r.alias_of) for r in pm.itertuples() if r.status == "alias"]
 
     main_stats = main_per = None
-    for per_file, stats_file, mapped_file in SECTIONS:
+    for per_file, stats_file, mapped_file, acc_file in SECTIONS:
         if not os.path.exists(os.path.join(args.results_dir, per_file)):
             continue
         print(f"\n--- {per_file} ---")
         st, per = recompute_section(args.results_dir, per_file, stats_file, mapped_file,
                                     args.n_bootstrap, args.max_rejection, alias_rows)
+        write_accuracy_table(args.results_dir, st, acc_file)
         if per_file == "per_instance_scores.csv":
             main_stats, main_per = st, per
     recompute_kendall(args.results_dir, main_stats, main_per, args.max_rejection,
