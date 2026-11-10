@@ -104,6 +104,10 @@ for Large Language Models with LM-Polygraph", TACL 2025 (arXiv 2406.15627), con
   ricampionamento, con soglia di Bonferroni e stato "non testabile". È una regola di
   selezione nello stile del Model Confidence Set, non un test formale, e nella tesi
   va descritta così.
+- **Intervallo del PRR medio (frontiera di Pareto), dall'11/11/2026:** bootstrap congiunto
+  (`analysis_lib.joint_bootstrap_mean_prr`), con le domande di ogni dataset ricampionate una volta sola per
+  tutti i modelli. Prima gli errori dei modelli erano combinati come indipendenti, ma i modelli rispondono
+  alle stesse domande: la semi-ampiezza era 0.015 invece di 0.017 (`test_pareto_status`).
 - **GSM8k è escluso dalla sezione verbalized:** con 40 token il formato non ci sta.
 
 ## Bug già corretti: non reintrodurli

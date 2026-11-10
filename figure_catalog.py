@@ -422,7 +422,8 @@ CATALOG = [
         "title": "Cost-reliability trade-off (Pareto frontier)",
         "caption": ("Each point is a UQ method, placed at its full standalone cost per question (x) and "
                     "at its mean PRR averaged over models and datasets (y), with 95% confidence "
-                    "intervals. Red points form the Pareto frontier: no other method is both cheaper "
+                    "intervals from a bootstrap in which the questions of each dataset are resampled "
+                    "jointly for all models. Red points form the Pareto frontier: no other method is both cheaper "
                     "and more reliable."),
         "reading": ("x axis in seconds per question, log scale; y axis is the PRR (" + PRR_RANGE + ") "
                     "Red points form the Pareto frontier computed on the point estimates. Orange points are "
@@ -431,7 +432,8 @@ CATALOG = [
                     "dominated: a method that costs no more has its whole interval above theirs. The status "
                     "of every method, and the method that clearly dominates it, is in pareto_status.csv."),
         "function": "fig_pareto",
-        "data": ["estimator_timings.csv", "results_paper_mapped.csv", "pareto_status.csv"],
+        "data": ["estimator_timings.csv", "results_paper_mapped.csv", "per_instance_scores.csv",
+                 "pareto_status.csv"],
     },
     # ----------------------------------------------------------------- replica
     {

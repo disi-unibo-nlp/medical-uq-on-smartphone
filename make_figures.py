@@ -27,6 +27,7 @@ from analysis_lib import (
     PARETO_CLEAR,
     PARETO_FRONTIER,
     PARETO_WITHIN_CI,
+    joint_bootstrap_mean_prr,
     paired_model_differences,
     pareto_status,
     power_analysis,
@@ -1157,6 +1158,33 @@ def fig_pareto(results_dir):
     else:
         qualita = agg.groupby("paper_label", as_index=False)["value"].mean()
         qualita["ci"] = np.nan
+    # CORRETTO l'11/11/2026: i modelli rispondono alle stesse domande, quindi i
+    # loro PRR non sono indipendenti e l'intervallo qui sopra e' troppo stretto.
+    # Se ci sono i dati per domanda si usa l'intervallo del bootstrap congiunto
+    # (analysis_lib.joint_bootstrap_mean_prr); quello sopra resta solo come
+    # ripiego per i risultati senza per_instance_scores.csv.
+    qualita["ci_low"] = np.nan
+    qualita["ci_high"] = np.nan
+    per_path = os.path.join(results_dir, "per_instance_scores.csv")
+    if os.path.exists(per_path):
+        print("  Pareto: intervallo del PRR medio con bootstrap congiunto sulle domande (qualche minuto)...")
+        joint = joint_bootstrap_mean_prr(pd.read_csv(per_path))
+        etichette = raw.drop_duplicates("estimator").set_index("estimator")["paper_label"]
+        joint = joint.assign(paper_label=joint["method"].map(etichette)).dropna(subset=["paper_label"])
+        if not joint.empty:
+            qualita = qualita.drop(columns=["ci_low", "ci_high"]).merge(
+                joint[["paper_label", "value", "ci_low", "ci_high"]].rename(columns={"value": "_value_joint"}),
+                on="paper_label", how="left")
+            scarto = (qualita["value"] - qualita["_value_joint"]).abs().max()
+            if np.isfinite(scarto) and scarto > 1e-6:
+                print(f"  ATTENZIONE Pareto: il PRR medio dai dati per domanda differisce da quello "
+                      f"delle statistiche (scarto massimo {scarto:.4f}): celle diverse nei due file?")
+            qualita = qualita.drop(columns=["_value_joint"])
+            ok = qualita["ci_low"].notna() & qualita["ci_high"].notna()
+            qualita.loc[ok, "ci"] = (qualita.loc[ok, "ci_high"] - qualita.loc[ok, "ci_low"]) / 2
+    else:
+        print("  Pareto: manca per_instance_scores.csv, intervallo del PRR medio con l'ipotesi di "
+              "indipendenza fra modelli (leggermente troppo stretto).")
     punti = qualita.merge(costo, on="paper_label", how="inner").dropna(
         subset=["value", "seconds_full_per_instance"])
     if punti.empty:
@@ -1167,14 +1195,17 @@ def fig_pareto(results_dir):
     # distingue chi e' dominato in modo netto da chi lo e' solo entro
     # l'incertezza (vedi analysis_lib.pareto_status).
     stato = pareto_status(punti["paper_label"].tolist(), punti["seconds_full_per_instance"],
-                          punti["value"], punti["ci"])
+                          punti["value"], punti["ci"], low=punti["ci_low"], high=punti["ci_high"])
     stato.to_csv(os.path.join(results_dir, "pareto_status.csv"), index=False)
-    punti = punti.assign(status=stato["status"].to_numpy())
+    punti = punti.assign(status=stato["status"].to_numpy(), ci_low=stato["ci_low"].to_numpy(),
+                         ci_high=stato["ci_high"].to_numpy())
     frontiera = punti[punti["status"] == PARETO_FRONTIER]
 
     fig, ax = plt.subplots(figsize=(11, 7))
     if punti["ci"].notna().any():
-        ax.errorbar(punti["seconds_full_per_instance"], punti["value"], yerr=punti["ci"],
+        ax.errorbar(punti["seconds_full_per_instance"], punti["value"],
+                    yerr=[(punti["value"] - punti["ci_low"]).clip(lower=0),
+                          (punti["ci_high"] - punti["value"]).clip(lower=0)],
                     fmt="none", ecolor="0.75", elinewidth=0.8, capsize=2, zorder=1,
                     label="intervallo di confidenza al 95%")
     for st, colore, etichetta in ((PARETO_CLEAR, "0.75", "chiaramente dominati"),
@@ -1202,7 +1233,8 @@ def fig_pareto(results_dir):
              "alla domanda del deployment on-device. In arancione i metodi dominati solo entro "
              "l'incertezza: un metodo piu' economico\nli supera, ma gli intervalli al 95% si "
              "sovrappongono. In grigio quelli chiaramente dominati: un metodo che costa meno ha un "
-             "intervallo\ntutto sopra il loro. Elenco completo in pareto_status.csv."
+             "intervallo\ntutto sopra il loro. Intervalli: bootstrap sulle domande, ricampionate insieme per "
+             "tutti i modelli. Elenco completo in pareto_status.csv."
              + ("" if "needs_cross_encoder" in t.columns else
                 "\nATTENZIONE: costi prodotti prima della correzione del calcolo delle dipendenze: "
                 "CCP, TokenSAR, SAR, SentenceSAR,\nLabel Prob., PMI e P(True) risultano piu' "

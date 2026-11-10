@@ -832,14 +832,101 @@ PARETO_WITHIN_CI = "dominato entro l'incertezza"
 PARETO_CLEAR = "chiaramente dominato"
 
 
-def pareto_status(labels, cost, value, ci):
+# ---------------------------------------------------------------------------
+# Intervallo del PRR medio di un metodo (media su modelli e dataset).
+#
+# CORRETTO l'11/11/2026. L'intervallo della media era ottenuto combinando gli
+# errori standard delle singole celle come indipendenti
+# (aggregate_across_datasets, poi di nuovo sui modelli in fig_pareto). Fra
+# dataset l'ipotesi regge, fra modelli no: tutti i modelli rispondono alle
+# STESSE domande, quindi un campione di domande "favorevole" a un metodo lo e'
+# per tutti i modelli insieme, e i loro PRR sbagliano nella stessa direzione.
+# Trattarli come indipendenti rendeva l'intervallo troppo stretto (semiampiezza
+# 0.015 invece di 0.017 sui risultati finali). Qui le domande di ogni dataset
+# vengono ricampionate una volta sola per tutti i modelli (bootstrap congiunto):
+# la dipendenza fra modelli entra nell'intervallo senza doverla modellare.
+# ---------------------------------------------------------------------------
+
+def joint_bootstrap_mean_prr(per, n_resamples=1000, seed=3407, alpha=0.05, max_rejection=0.5):
+    """Per ogni metodo: PRR medio su tutte le celle (modello, dataset) di `per`
+    e intervallo bootstrap percentile al (1-alpha), ricampionando le domande di
+    ogni dataset una volta sola per tutti i modelli.
+
+    `per` e' un file per-istanza (model, dataset, instance_index, quality e una
+    colonna per metodo). Di ogni dataset si usano le domande presenti per tutti
+    i modelli. Ritorna un DataFrame con method, value, ci_low, ci_high, n_cells
+    (vuoto se manca instance_index)."""
+    meta = {"model", "dataset", "instance_index", "quality", "greedy_text"}
+    if "instance_index" not in per.columns:
+        return pd.DataFrame(columns=["method", "value", "ci_low", "ci_high", "n_cells"])
+    methods = [c for c in per.columns if c not in meta]
+    cells = []      # (indice del dataset, qualita', {metodo: punteggi}), domande allineate fra modelli
+    sizes = []      # numero di domande comuni per dataset
+    for ds in sorted(per["dataset"].unique()):
+        sub = per[per["dataset"] == ds]
+        models = sorted(sub["model"].unique())
+        common = None
+        for m in models:
+            idx = sub[sub["model"] == m]["instance_index"].to_numpy()
+            common = idx if common is None else np.intersect1d(common, idx)
+        if common is None or len(common) == 0:
+            continue
+        for m in models:
+            c = sub[sub["model"] == m].drop_duplicates("instance_index").set_index("instance_index").loc[common]
+            cells.append((len(sizes), c["quality"].to_numpy(float),
+                          {k: c[k].to_numpy(float) for k in methods if c[k].notna().any()}))
+        sizes.append(len(common))
+    if not cells:
+        return pd.DataFrame(columns=["method", "value", "ci_low", "ci_high", "n_cells"])
+
+    def means(index_by_dataset):
+        acc = {k: [] for k in methods}
+        for d, q, scores in cells:
+            i = index_by_dataset[d]
+            qi = q if i is None else q[i]
+            for k, u in scores.items():
+                acc[k].append(prr_normalized(u if i is None else u[i], qi, max_rejection))
+        return {k: (float(np.nanmean(v)) if len(v) and np.isfinite(v).any() else np.nan)
+                for k, v in acc.items()}
+
+    point = means([None] * len(sizes))
+    rng = np.random.default_rng(seed)
+    boot = {k: [] for k in methods}
+    for _ in range(n_resamples):
+        r = means([rng.integers(0, n, size=n) for n in sizes])
+        for k in methods:
+            boot[k].append(r[k])
+    rows = []
+    for k in methods:
+        b = np.asarray(boot[k], float)
+        b = b[np.isfinite(b)]
+        if len(b) < max(n_resamples // 2, 1):
+            lo = hi = np.nan
+        else:
+            lo, hi = np.percentile(b, [100 * alpha / 2, 100 * (1 - alpha / 2)])
+        n_cells = sum(1 for _, _, sc in cells if k in sc)
+        rows.append({"method": k, "value": point[k], "ci_low": float(lo), "ci_high": float(hi),
+                     "n_cells": n_cells})
+    return pd.DataFrame(rows)
+
+
+def pareto_status(labels, cost, value, ci, low=None, high=None):
     """Stato di ogni metodo rispetto alla frontiera costo-affidabilita'.
     cost: costo per istanza; value: PRR medio; ci: semiampiezza dell'intervallo
-    (NaN = sconosciuta, trattata come zero). Ritorna un DataFrame con label,
-    status e il metodo che domina chiaramente (se c'e')."""
+    (NaN = sconosciuta, trattata come zero). Se `low` e `high` sono dati, sono
+    gli estremi dell'intervallo (anche asimmetrico, come quello percentile di
+    joint_bootstrap_mean_prr) e hanno la precedenza su `ci`; dove sono NaN si
+    usa value -/+ ci. Ritorna un DataFrame con label, status e il metodo che
+    domina chiaramente (se c'e')."""
     cost = np.asarray(cost, float)
     value = np.asarray(value, float)
     ci = np.nan_to_num(np.asarray(ci, float), nan=0.0)
+    lo = value - ci
+    hi = value + ci
+    if low is not None and high is not None:
+        low, high = np.asarray(low, float), np.asarray(high, float)
+        lo = np.where(np.isfinite(low), low, lo)
+        hi = np.where(np.isfinite(high), high, hi)
     order = np.argsort(cost, kind="stable")
     frontier, best = set(), -np.inf
     for i in order:
@@ -850,7 +937,7 @@ def pareto_status(labels, cost, value, ci):
     for i in range(len(cost)):
         dominator = None
         for j in range(len(cost)):
-            if j != i and cost[j] <= cost[i] and value[j] - ci[j] > value[i] + ci[i]:
+            if j != i and cost[j] <= cost[i] and lo[j] > hi[i]:
                 if dominator is None or cost[j] < cost[dominator]:
                     dominator = j
         if i in frontier:
@@ -859,7 +946,8 @@ def pareto_status(labels, cost, value, ci):
             status = PARETO_CLEAR
         else:
             status = PARETO_WITHIN_CI
-        rows.append({"paper_label": labels[i], "cost": cost[i], "value": value[i], "ci": ci[i],
+        rows.append({"paper_label": labels[i], "cost": cost[i], "value": value[i],
+                     "ci": (hi[i] - lo[i]) / 2, "ci_low": lo[i], "ci_high": hi[i],
                      "status": status, "clearly_dominated_by": labels[dominator] if dominator is not None else ""})
     return pd.DataFrame(rows)
 

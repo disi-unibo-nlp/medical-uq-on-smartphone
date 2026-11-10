@@ -174,6 +174,14 @@ intervallo diventa un errore standard (semi-ampiezza / 1.96), si combinano come
 errori indipendenti e si torna a un intervallo al 95%. L'indipendenza fra
 dataset (campioni disgiunti da fonti diverse) va dichiarata.
 
+Fra **modelli** l'indipendenza non vale: tutti rispondono alle stesse domande,
+quindi i loro PRR sbagliano nella stessa direzione. Per il PRR medio su modelli
+e dataset della frontiera di Pareto (`pareto_status.csv`, figura costo contro
+PRR) l'intervallo viene quindi da un **bootstrap congiunto**
+(`analysis_lib.joint_bootstrap_mean_prr`, dall'11/11/2026): le domande di ogni
+dataset si ricampionano una volta sola per tutti i modelli, 1000 volte. Sui
+risultati finali la semi-ampiezza passa da 0.015 (indipendenza) a 0.017.
+
 ### Metodi indistinguibili dal migliore (`paired_comparisons.py`)
 
 Per ogni cella si ricampionano le domande e su ogni ricampionamento si
