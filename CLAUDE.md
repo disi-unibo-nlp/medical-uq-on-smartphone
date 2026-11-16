@@ -182,6 +182,11 @@ Ognuno è coperto da un test (indicato fra parentesi).
 
 ## Cluster
 
+> **Stato al 16/11/2026 (tesi consegnata, pulizia fatta):** su faretra restano solo il repo e
+> l'archivio `~/archivio_tesi_patrignani_2026-11.zip` con tutti i risultati (vedi README,
+> sezione 7). La home di moro232 è vuota e nessun nodo ha più l'immagine Docker. Quanto segue
+> descrive come si lavorava durante gli esperimenti.
+
 - Due nodi SLURM, **faretra** e **moro232**, con RTX 3090 da 24 GB. **Non condividono la
   home**: checkpoint e risultati stanno sul nodo dove gira il job. Il repo sta in
   `/home/patrignani/mental_chatbot` su entrambi.

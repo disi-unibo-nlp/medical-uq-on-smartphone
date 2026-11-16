@@ -482,6 +482,23 @@ stima la durata di un run completo.
 Tutto viene scritto in `--results_dir`. I CSV sono la fonte dei dati; le figure si
 rigenerano da lì con `make_figures.py`.
 
+### Dove sono i risultati della tesi
+
+I risultati non sono nel repository (sono in `.gitignore`). Dopo la pulizia delle macchine
+del 16/11/2026 stanno in un unico archivio su **faretra** (137.204.107.40):
+`/home/patrignani/archivio_tesi_patrignani_2026-11.zip` (270 MB, 23.865 file). Contiene
+tutte le cartelle `results*` (quella finale usata nella tesi è `results/`, insieme a
+`results_gsm8k_a/b/c`, `results_paper_replica_wb` e `results_paper_replica_bb`), i backup
+intermedi, i log `slurm-*.out`, gli id dei lanci (`lanci_*.txt`) e `archivio_commit.txt`
+con il commit del codice (`95203f5`). Le cache dei dataset non sono archiviate: si
+riscaricano da Hugging Face al primo lancio. Su moro232 la home è stata svuotata, e su
+nessun nodo c'è più l'immagine Docker: prima di rilanciare va ricostruita con
+`bash create_docker_image.sh`.
+
+```bash
+cd ~/mental_chatbot && unzip ~/archivio_tesi_patrignani_2026-11.zip
+```
+
 ### Pipeline principale
 
 | File | Contenuto |
