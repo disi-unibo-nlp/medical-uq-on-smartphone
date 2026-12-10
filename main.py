@@ -44,7 +44,49 @@ MODELS = {
     # osservato sui modelli piccoli sarebbe attribuibile alla pipeline invece
     # che alla scala. Licenza Apache 2.0, non gated: nessun token necessario.
     "Mistral-7B-it":  "mistralai/Mistral-7B-Instruct-v0.2",
+    # Aggiunti il 10/12/2026 per il paper (richiesta dei tutor): MedGemma 2
+    # (uscito il 03/12/2026) e il suo modello generale di partenza, Gemma 4,
+    # nella taglia E4B pensata per telefoni e portatili. Formano una coppia
+    # come MedGemma/Gemma 3. La taglia 26B-A4B non entra in una 3090 in bf16.
+    # Richiedono transformers >= 5.5 (architettura gemma4; usiamo 5.16.1), quindi girano solo
+    # con l'immagine mental-chatbot-image-tf5 (vedi TF5_MODELS).
+    "MedGemma2-E4B-it": "google/medgemma-2-E4B-it",
+    "Gemma4-E4B-it":    "google/gemma-4-E4B-it",
 }
+
+# Modelli che richiedono transformers >= TF5_MIN_VERSION. Le run dei modelli
+# della tesi restano sull'immagine con transformers 4.57.3, su cui sono stati
+# ottenuti i risultati: aggiornare transformers per tutti potrebbe cambiarli.
+TF5_MODELS = {"MedGemma2-E4B-it", "Gemma4-E4B-it"}
+TF5_MIN_VERSION = "5.5.0"
+
+
+# I modelli delle run della tesi, ottenuti con transformers 4.57.3: con
+# transformers 5 non si rilanciano, per non mescolare risultati di versioni
+# diverse. Gli altri modelli (per esempio quelli finti dei test) girano con
+# entrambe le versioni.
+THESIS_MODELS = {"LFM2-350M", "LFM2-1.2B", "MedGemma-4B-it", "Gemma3-4B-it", "Mistral-7B-it"}
+
+
+def models_for_installed_transformers(names, version=None):
+    """Divide i modelli in (eseguibili, esclusi) secondo la versione di
+    transformers (default: quella installata): i TF5_MODELS solo con
+    transformers >= 5.5, i THESIS_MODELS solo con transformers 4.x (la versione
+    delle run della tesi)."""
+    from packaging.version import Version
+    if version is None:
+        import transformers
+        version = transformers.__version__
+    tf5 = Version(version) >= Version(TF5_MIN_VERSION)
+    def runnable(n):
+        if n in TF5_MODELS:
+            return tf5
+        if n in THESIS_MODELS:
+            return not tf5
+        return True
+    ok = [n for n in names if runnable(n)]
+    skipped = [n for n in names if not runnable(n)]
+    return ok, skipped
 
 # Numero di parametri (in miliardi), usato per l'asse x della figura
 # Kendall tau vs scala.
@@ -54,6 +96,10 @@ MODEL_PARAMS_B = {
     "MedGemma-4B-it": 4.0,
     "Gemma3-4B-it": 4.0,
     "Mistral-7B-it": 7.0,
+    # Parametri effettivi (la "E" di E4B): i pesi totali sono di piu', per gli
+    # embedding per strato.
+    "MedGemma2-E4B-it": 4.0,
+    "Gemma4-E4B-it": 4.0,
 }
 
 # Modello di riferimento per il confronto di ranking (Kendall tau): e' il
@@ -65,7 +111,7 @@ REPLICATION_ANCHOR_MODEL = "Mistral-7B-it"
 # Mistral-7B-Instruct-v0.2 NON e' gated (verificato via API HuggingFace:
 # "gated": false, licenza Apache 2.0), quindi non compare qui: si scarica
 # liberamente anche senza token.
-GATED_MODELS = {"MedGemma-4B-it", "Gemma3-4B-it"}
+GATED_MODELS = {"MedGemma-4B-it", "Gemma3-4B-it", "MedGemma2-E4B-it"}
 
 # Modelli instruction-tuned: si aspettano un chat template esplicito (marcatori
 # di turno tipo <start_of_turn>/<end_of_turn>, [INST] o <|im_start|>). I loro
@@ -81,13 +127,19 @@ GATED_MODELS = {"MedGemma-4B-it", "Gemma3-4B-it"}
 # solo" inventando nuove domande, che e' proprio cio' che si vedeva nei log.
 # Ora TUTTI i modelli ricevono il proprio chat template. Se un tokenizer non ne
 # ha uno, run_model_on_dataset lo segnala e usa il prompt semplice.
-CHAT_TEMPLATE_MODELS = {"LFM2-350M", "LFM2-1.2B", "MedGemma-4B-it", "Gemma3-4B-it", "Mistral-7B-it"}
+CHAT_TEMPLATE_MODELS = {"LFM2-350M", "LFM2-1.2B", "MedGemma-4B-it", "Gemma3-4B-it", "Mistral-7B-it",
+                        "MedGemma2-E4B-it", "Gemma4-E4B-it"}
 
 # Modelli che NON possono essere quantizzati a 4-bit: la famiglia Gemma3
 # produce logit NaN sotto bitsandbytes nf4 (verificato escludendo prima
 # backend di attenzione, formato del prompt e quantizzazione del solo lm_head),
 # quindi vanno caricati in bf16.
 CANNOT_QUANTIZE_MODELS = {"MedGemma-4B-it", "Gemma3-4B-it"}
+
+# Modelli caricati in bf16 per scelta, senza un fallimento verificato in 4 bit:
+# MedGemma 2 e Gemma 4 vanno confrontati con MedGemma e Gemma 3, che sono in
+# bf16, e nf4 su Gemma 3 dava NaN.
+BF16_BY_CHOICE_MODELS = {"MedGemma2-E4B-it", "Gemma4-E4B-it"}
 
 # Modelli a cui il chat template lo applica lm-polygraph (WhiteboxModel con
 # instruct=True) invece di format_chat_prompt: e' come lavora il protocollo
@@ -110,7 +162,7 @@ LIBRARY_CHAT_TEMPLATE_MODELS = set()
 ANCHOR_PRECISION = "bf16"
 
 # Insieme dei modelli caricati in bf16 in questa esecuzione.
-NO_QUANT_MODELS = set(CANNOT_QUANTIZE_MODELS)
+NO_QUANT_MODELS = set(CANNOT_QUANTIZE_MODELS) | BF16_BY_CHOICE_MODELS
 
 
 # Riduzione automatica del batch per i modelli che stanno stretti nei 24GB
@@ -164,6 +216,7 @@ def set_anchor_precision(precision):
     ANCHOR_PRECISION = precision
     NO_QUANT_MODELS.clear()
     NO_QUANT_MODELS.update(CANNOT_QUANTIZE_MODELS)
+    NO_QUANT_MODELS.update(BF16_BY_CHOICE_MODELS)
     if precision == "bf16":
         NO_QUANT_MODELS.add(REPLICATION_ANCHOR_MODEL)
 
@@ -2195,6 +2248,18 @@ def main():
     selected_models = MODELS if not args.models else {
         name: MODELS[name] for name in MODELS if name in set(args.models)
     }
+    # I modelli di TF5_MODELS e quelli della tesi richiedono versioni diverse
+    # di transformers, quindi immagini Docker diverse.
+    runnable, skipped = models_for_installed_transformers(list(selected_models))
+    if skipped:
+        import transformers
+        msg = (f"transformers {transformers.__version__}: i modelli {skipped} richiedono "
+               f"l'altra immagine Docker (TF5_MODELS: mental-chatbot-image-tf5, "
+               f"lanciata con DOCKER_IMAGE=mental-chatbot-image-tf5).")
+        if args.models:
+            raise SystemExit("ERRORE: " + msg)
+        print("Salto " + msg)
+        selected_models = {n: MODELS[n] for n in runnable}
     if args.models:
         print(f"--models: eseguo solo {list(selected_models)} "
               f"(gli altri restano ai valori gia' presenti nei checkpoint).")

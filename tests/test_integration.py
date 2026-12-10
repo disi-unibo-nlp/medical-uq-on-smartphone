@@ -13,16 +13,24 @@ SCRIPT = tok.encode(" A\n\nDomanda: altro\nRisposta: B\n\nDomanda: altro\nRispos
 
 # --- logit pilotati: il modello "vuole" rispondere A, andare a capo e inventare un nuovo esempio
 _orig_forward = LlamaForCausalLM.forward
-state = {"start": None}
+# Il passo di generazione si conta dalle chiamate: la prima chiamata di una
+# generate() riceve tutto il prompt (piu' token), le successive un token per
+# sequenza. Fino al 10/12/2026 si leggeva da cache_position, ma transformers 5
+# non lo passa piu' al forward e il modello non veniva pilotato (il test
+# falliva nell'immagine tf5 con risposte casuali invece di " A").
+state = {"step": None}
 def scripted_forward(self, *a, **kw):
     out = _orig_forward(self, *a, **kw)
     ids = kw.get("input_ids", a[0] if a else None)
-    cp = kw.get("cache_position")
-    if ids is None or cp is None:
+    if ids is None:
         return out
     if ids.shape[1] > 1:
-        state["start"] = int(cp[-1]) + 1
-    step = int(cp[-1]) + 1 - state["start"]
+        state["step"] = 0
+    elif state["step"] is None:
+        return out
+    else:
+        state["step"] += 1
+    step = state["step"]
     if 0 <= step < len(SCRIPT):
         out.logits[:, -1, SCRIPT[step]] += 12.0
     return out

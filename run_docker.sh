@@ -1,6 +1,9 @@
 #!/bin/bash
 
-PHYS_DIR="/home/patrignani/mental_chatbot"
+# PHYS_DIR si puo' cambiare per provare codice non ancora sincronizzato in
+# una copia separata del repo (es. PHYS_DIR=$HOME/mc_tf5), senza toccare il repo
+# principale del nodo.
+PHYS_DIR="${PHYS_DIR:-/home/patrignani/mental_chatbot}"
 LLM_CACHE_DIR="/llms"
 
 # BUG CORRETTO il 01/10/2026: i token venivano passati come -e NOME="$VALORE",
@@ -26,6 +29,10 @@ if command -v nvidia-smi >/dev/null 2>&1 && [ -n "${CUDA_VISIBLE_DEVICES:-}" ]; 
     fi
 fi
 
+# Immagine: quella delle run della tesi, oppure mental-chatbot-image-tf5 per
+# MedGemma 2 e Gemma 4 (DOCKER_IMAGE=mental-chatbot-image-tf5, vedi
+# create_docker_image.sh). sbatch passa l'ambiente della shell al job.
+echo "Immagine Docker: ${DOCKER_IMAGE:-mental-chatbot-image}"
 docker run \
     -v "$PHYS_DIR":/workspace \
     -v "$LLM_CACHE_DIR":/llms \
@@ -36,5 +43,5 @@ docker run \
     --rm \
     --memory="30g" \
     --gpus '"device='"$CUDA_VISIBLE_DEVICES"'"' \
-    mental-chatbot-image \
+    "${DOCKER_IMAGE:-mental-chatbot-image}" \
     "/workspace/train.sh" "$@"

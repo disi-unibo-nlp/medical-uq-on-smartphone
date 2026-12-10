@@ -50,7 +50,9 @@ CHANCE_LEVEL = {"MMLU": 0.25, "MedQAbstain-LT": 0.25, "MedQAbstain-Safe": 0.25}
 # Miliardi di parametri, per l'asse della scala.
 MODEL_PARAMS_B = {"LFM2-350M": 0.35, "LFM2-1.2B": 1.2,
                   "MedGemma-4B-it": 4.0, "Gemma3-4B-it": 4.0,
-                  "Mistral-7B-it": 7.0}
+                  "Mistral-7B-it": 7.0,
+                  # E4B: parametri effettivi (vedi main.MODEL_PARAMS_B).
+                  "MedGemma2-E4B-it": 4.0, "Gemma4-E4B-it": 4.0}
 
 ANCHOR_MODEL = "Mistral-7B-it"
 
