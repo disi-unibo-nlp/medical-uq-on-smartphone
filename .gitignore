@@ -1,5 +1,7 @@
 slurm-*.out
 hf_datasets_cache/
+# Pesi dei modelli scaricati fuori da /llms (main.MODEL_CACHE_OVERRIDE).
+hf_models_cache/
 
 # Bytecode Python: rigenerato a ogni esecuzione e legato alla versione
 # dell'interprete (il .pyc committato era cpython-310, mentre il container gira

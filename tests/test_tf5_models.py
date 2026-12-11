@@ -25,4 +25,9 @@ assert set(ok) == nuovi and set(saltati) == set(tutti) - nuovi
 for v in ("4.57.3", "5.16.1"):
     assert M.models_for_installed_transformers(["tinyA", "tinyB"], v) == (["tinyA", "tinyB"], [])
 assert M.THESIS_MODELS | M.TF5_MODELS == set(M.MODELS), "ogni modello reale deve stare in una delle due liste"
+# MedGemma 2 si scarica fuori da /llms (cartella condivisa non scrivibile).
+assert M.model_cache_dir(M.MODELS["MedGemma2-E4B-it"], "/llms") == "/workspace/hf_models_cache"
+assert M.model_cache_dir(M.MODELS["Gemma4-E4B-it"], "/llms") == "/llms"
+# I modelli senza cache separata si caricano per id, senza scaricare nulla qui.
+assert M.resolve_model_source("tiny", "hfcache") == "tiny"
 print("TF5 MODELS OK: modelli scelti secondo la versione di transformers")

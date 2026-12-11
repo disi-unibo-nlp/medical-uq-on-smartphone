@@ -842,11 +842,44 @@ ATTN_IMPLEMENTATION_DEFAULT = "sdpa"
 MODEL_ATTN_IMPLEMENTATION = {}
 
 
+# Cache dei pesi diversa da /llms per singoli modelli. Il 10/12/2026 la cartella
+# /llms/hub/models--google--medgemma-2-E4B-it esisteva gia', creata da un altro
+# utente con un download incompleto e senza permessi di scrittura per noi: il
+# caricamento falliva con "Permission denied ... /refs" (prova del 10/12, job
+# 16661405). La cartella condivisa non e' nostra e non si tocca, quindi questo
+# modello si scarica in una cache dentro il repo (ignorata da git), che va
+# ricreata su ogni nodo al primo lancio.
+MODEL_CACHE_OVERRIDE = {"google/medgemma-2-E4B-it": "/workspace/hf_models_cache"}
+
+
+#
+# BUG CORRETTO l'11/12/2026: passare cache_dir non bastava. Con transformers 5
+# la ricerca di un adapter PEFT dentro from_pretrained
+# (peft_utils.find_adapter_config_file) non riceve cache_dir e scrive in HF_HOME,
+# cioe' in /llms, e falliva con lo stesso "Permission denied" (job 16663112).
+# Ora questi modelli si scaricano interi nella loro cache e si caricano dal
+# percorso locale della snapshot, senza altre ricerche sull'hub.
+def model_cache_dir(model_id, cache_dir):
+    return MODEL_CACHE_OVERRIDE.get(model_id, cache_dir)
+
+
+def resolve_model_source(model_id, cache_dir, hf_token=None):
+    """Percorso da passare a from_pretrained: l'id del modello, oppure, per i
+    modelli di MODEL_CACHE_OVERRIDE, la cartella locale della snapshot scaricata
+    nella loro cache."""
+    if model_id not in MODEL_CACHE_OVERRIDE:
+        return model_id
+    from huggingface_hub import snapshot_download
+    return snapshot_download(model_id, cache_dir=MODEL_CACHE_OVERRIDE[model_id], token=hf_token)
+
+
 def attn_logit_softcapping(model_id, cache_dir=None, hf_token=None):
     """Valore di attn_logit_softcapping nella configurazione del modello (anche
     dentro text_config per i modelli multimodali come Gemma 3), o None."""
+    cache_dir = model_cache_dir(model_id, cache_dir)
     try:
-        cfg = AutoConfig.from_pretrained(model_id, cache_dir=cache_dir, token=hf_token)
+        source = resolve_model_source(model_id, cache_dir, hf_token)
+        cfg = AutoConfig.from_pretrained(source, cache_dir=cache_dir, token=hf_token)
     except Exception as e:
         print(f"  (configurazione di {model_id} non leggibile: {e}; assumo nessun soft-capping)")
         return None
@@ -869,7 +902,9 @@ def attn_implementation_for(model_name, model_id=None, cache_dir=None, hf_token=
 def load_whitebox_model(model_id, cache_dir, hf_token=None,
                         attn_implementation=ATTN_IMPLEMENTATION_DEFAULT, use_quantization=True,
                         instruct=False):
-    tokenizer = AutoTokenizer.from_pretrained(model_id, token=hf_token, cache_dir=cache_dir, padding_side="left")
+    cache_dir = model_cache_dir(model_id, cache_dir)
+    source = resolve_model_source(model_id, cache_dir, hf_token)
+    tokenizer = AutoTokenizer.from_pretrained(source, token=hf_token, cache_dir=cache_dir, padding_side="left")
     if tokenizer.pad_token is None:
         tokenizer.pad_token = tokenizer.eos_token
 
@@ -891,7 +926,7 @@ def load_whitebox_model(model_id, cache_dir, hf_token=None,
 
     print(f"  caricamento {model_id}: attenzione={attn_implementation}, "
           f"{'4-bit nf4' if use_quantization else 'bf16'}")
-    hf_model = AutoModelForCausalLM.from_pretrained(model_id, **load_kwargs)
+    hf_model = AutoModelForCausalLM.from_pretrained(source, **load_kwargs)
     hf_model.eval()
     # Quando una sequenza di un batch si ferma prima delle altre (fine turno o
     # stringa di arresto), generate() riempie le posizioni successive con
